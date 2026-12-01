@@ -303,7 +303,7 @@ update t
 set last_viral_load_collection_date = hv.vl_sample_taken_date ,
 	last_viral_load_results_date = hv.vl_result_date ,
     last_viral_load_numeric = hv.viral_load ,
-    last_viral_load_undetected = IIF(hv.vl_coded_results <> 'Detected','t',null),
+    last_viral_load_undetected = IIF(hv.vl_coded_results <> 'Detectable','t',null),
     last_viral_load_order_date = hv.order_date,
     last_viral_load_status = hv.status        
     from hiv_patient_summary_status_staging t
