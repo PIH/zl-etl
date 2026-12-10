@@ -1,4 +1,4 @@
--- Remove rows loaded from servers that are no longer refreshed (e.g. Cange, merged into ZL Central),
+-- Remove rows loaded from servers that are no longer refreshed (e.g. Cange and HSN, merged into ZL Central),
 -- so their stale data doesn't linger in the warehouse or duplicate patients now loaded from another server.
 -- For every warehouse table that has a "server" column, delete rows from the retired servers.
 -- Table list is discovered dynamically via catalog views so new tables are covered automatically.
@@ -10,7 +10,7 @@ DECLARE @sql NVARCHAR(MAX) = N''
 -- generate a DELETE statement for each table that has a "server" column
 SELECT @sql = @sql + N'
 DELETE FROM ' + QUOTENAME(s.name) + N'.' + QUOTENAME(t.name) + N'
-WHERE server IN (''cange'')
+WHERE server IN (''cange'', ''saint_marc_hsn'')
 '
 FROM sys.tables t
 INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
