@@ -43,7 +43,6 @@ configurations/datasources#
 ├── openmrs-humci.yml
 ├── openmrs-lacolline.yml
 ├── openmrs-zl-central.yml
-├── openmrs-saint_marc_hsn.yml
 ├── openmrs-thomonde.yml
 └── warehouse.yml
 
