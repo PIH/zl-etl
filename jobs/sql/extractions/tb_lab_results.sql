@@ -331,69 +331,39 @@ SELECT null,rng.* FROM temp_reason_no_genxpert rng
 ORDER BY patient_id, encounter_id;
 
 -- The indexes are calculated using the specimen collection date
+-- ordered by patient, encounter, specimen collection date, date created, test type, then tb_lab_result_id
+-- (encounter_id can be null: obs without an encounter sort first, as in ORDER BY)
+DROP TEMPORARY TABLE IF EXISTS temp_tb_order;
+CREATE TEMPORARY TABLE temp_tb_order
+    (INDEX (patient_id, encounter_id, specimen_collection_date, date_created, test_type, tb_lab_result_id))
+SELECT patient_id, IFNULL(encounter_id, -1) AS encounter_id, specimen_collection_date, date_created, test_type, tb_lab_result_id
+FROM temp_tb_final_query;
+
 ### index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_tb_index_asc;
-CREATE TEMPORARY TABLE temp_tb_index_asc
-    (
-        SELECT
-            patient_id,
-            specimen_collection_date,
-            date_created,
-            creator,
-            encounter_id,
-            test_type,
-            order_id,
-            index_asc
-        FROM (SELECT
-                  @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-                  specimen_collection_date,
-                  date_created,
-                  creator,
-                  encounter_id,
-                  patient_id,
-                  test_type,
-                  order_id,
-                  @u:= patient_id
-              FROM temp_tb_final_query,
-                   (SELECT @r:= 1) AS r,
-                   (SELECT @u:= 0) AS u
-              ORDER BY patient_id ASC, encounter_id ASC, specimen_collection_date ASC, date_created ASC, test_type ASC
-             ) index_ascending );
+UPDATE temp_tb_final_query t SET t.index_asc =
+    (SELECT COUNT(*) FROM temp_tb_order c
+     WHERE c.patient_id = t.patient_id
+       AND (c.encounter_id < IFNULL(t.encounter_id, -1)
+            OR (c.encounter_id = IFNULL(t.encounter_id, -1)
+                AND (c.specimen_collection_date < t.specimen_collection_date
+                     OR (c.specimen_collection_date = t.specimen_collection_date
+                         AND (c.date_created < t.date_created
+                              OR (c.date_created = t.date_created
+                                  AND (c.test_type < t.test_type
+                                       OR (c.test_type = t.test_type AND c.tb_lab_result_id < t.tb_lab_result_id))))))))) + 1;
 
 ### index descending
-DROP TEMPORARY TABLE IF EXISTS temp_tb_index_desc;
-CREATE TEMPORARY TABLE temp_tb_index_desc
-    (
-        SELECT
-            patient_id,
-            specimen_collection_date,
-            date_created,
-            creator,
-            encounter_id,
-            test_type,
-            order_id,
-            index_desc
-        FROM (SELECT
-                  @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-                  specimen_collection_date,
-                  date_created,
-                  creator,
-                  encounter_id,
-                  patient_id,
-                  test_type,
-                  order_id,
-                  @u:= patient_id
-              FROM temp_tb_final_query,
-                   (SELECT @r:= 1) AS r,
-                   (SELECT @u:= 0) AS u
-              ORDER BY patient_id DESC, encounter_id DESC, specimen_collection_date DESC, date_created DESC, test_type DESC
-             ) index_descending );
-
-UPDATE temp_tb_final_query tbf INNER JOIN temp_tb_index_asc tbia ON tbf.encounter_id = tbia.encounter_id AND tbf.test_type = tbia.test_type AND tbf.date_created = tbia.date_created
-    SET tbf.index_asc = tbia.index_asc;
-
-UPDATE temp_tb_final_query tbf INNER JOIN temp_tb_index_desc tbid ON tbf.encounter_id = tbid.encounter_id AND tbf.test_type = tbid.test_type AND tbf.date_created = tbid.date_created
-    SET tbf.index_desc = tbid.index_desc;
+UPDATE temp_tb_final_query t SET t.index_desc =
+    (SELECT COUNT(*) FROM temp_tb_order c
+     WHERE c.patient_id = t.patient_id
+       AND (c.encounter_id > IFNULL(t.encounter_id, -1)
+            OR (c.encounter_id = IFNULL(t.encounter_id, -1)
+                AND (c.specimen_collection_date > t.specimen_collection_date
+                     OR (c.specimen_collection_date = t.specimen_collection_date
+                         AND (c.date_created > t.date_created
+                              OR (c.date_created = t.date_created
+                                  AND (c.test_type > t.test_type
+                                       OR (c.test_type = t.test_type AND c.tb_lab_result_id > t.tb_lab_result_id))))))))) + 1;
 
 UPDATE temp_tb_final_query tbf
 	SET test_location = encounter_parent_location_name(encounter_id);

@@ -54,11 +54,9 @@ creator int,
 index_asc int,
 index_desc int)
 ;
-set @r = 0;
-insert into temp_labs_1(index_asc,patient_id,obs_id,encounter_id,test_type,test_date,coded_result, numeric_result,text_result,date_created,creator)
+insert into temp_labs_1(patient_id,obs_id,encounter_id,test_type,test_date,coded_result, numeric_result,text_result,date_created,creator)
 select 
-@r:= IF(@p = person_id, @r + 1,1) 'index_asc',
-@p:=t.person_id as patient_id,
+t.person_id as patient_id,
 t.obs_id,
 t.encounter_id,
 concept_name(t.concept_id,@locale),
@@ -71,17 +69,29 @@ t.creator
 from temp_lab_obs t
 order by patient_id asc, obs_datetime asc, obs_id asc  ;
 
+drop temporary table if exists temp_labs_order;
+create temporary table temp_labs_order (index (patient_id, test_date, obs_id))
+select patient_id, test_date, obs_id from temp_labs_1;
+
+update temp_labs_1 t set t.index_asc =
+    (select count(*) from temp_labs_order c
+     where c.patient_id = t.patient_id
+       and (c.test_date < t.test_date
+            or (c.test_date = t.test_date and c.obs_id < t.obs_id))) + 1;
+
 -- this updates the result date (if it exists)
 update temp_labs_1 t 
 set test_result_date = obs_value_datetime(encounter_id,'PIH','3267' );
 
 -- this creates a new table with the index desc added
-set @r = 0;
 drop temporary table if exists temp_labs_2;
 create temporary table temp_labs_2
 select 
-@r:= IF(@p = patient_id, @r + 1,1) as index_desc,
-@p:=t.patient_id as patient_id,
+(select count(*) from temp_labs_order c
+ where c.patient_id = t.patient_id
+   and (c.test_date > t.test_date
+        or (c.test_date = t.test_date and c.obs_id > t.obs_id))) + 1 as index_desc,
+t.patient_id as patient_id,
 t.obs_id,
 t.encounter_id,
 t.test_type,

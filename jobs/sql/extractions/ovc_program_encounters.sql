@@ -221,53 +221,39 @@ SELECT tp.patient_program_id a_ppid from ovc_encounters tp
 
 ########## indexes
 # program indexes (note this is done on the temp_ovc_patient_program table since its a 1 row per patient program id)
+# ordered by date_enrolled (can be null: null sorts first), then patient_program_id (unique per row)
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_order;
+CREATE TEMPORARY TABLE temp_ovc_program_order (INDEX (patient_id, date_enrolled, patient_program_id))
+SELECT patient_id, IFNULL(date_enrolled, DATE('1000-01-01')) AS date_enrolled, patient_program_id FROM temp_ovc_patient_program;
+
 ### ascending
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_index_asc;
 CREATE TEMPORARY TABLE temp_ovc_program_index_asc
-(
-    SELECT
-            patient_program_id,
-            date_enrolled,
-            date_completed,
-            patient_id,
-            program_date_created,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_program_id,
-            date_enrolled,
-            date_completed,
-            program_date_created,
-            patient_id,
-            @u:= patient_id
-      FROM temp_ovc_patient_program,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, date_enrolled ASC, patient_program_id ASC, program_date_created ASC
-        ) index_ascending );
+SELECT
+        p.patient_program_id,
+        p.date_enrolled,
+        p.date_completed,
+        p.patient_id,
+        p.program_date_created,
+        (SELECT COUNT(*) FROM temp_ovc_program_order c
+         WHERE c.patient_id = p.patient_id
+           AND (c.date_enrolled < IFNULL(p.date_enrolled, DATE('1000-01-01'))
+                OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id < p.patient_program_id))) + 1 AS index_asc
+FROM temp_ovc_patient_program p;
 
 ## descending
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_index_desc;
 CREATE TEMPORARY TABLE temp_ovc_program_index_desc
-(
-    SELECT
-            patient_program_id,
-            date_enrolled,
-            patient_id,
-            program_date_created,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_program_id,
-            date_enrolled,
-            program_date_created,
-            patient_id,
-            @u:= patient_id
-      FROM temp_ovc_patient_program,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, date_enrolled DESC, patient_program_id DESC, program_date_created DESC
-        ) index_descending );
+SELECT
+        p.patient_program_id,
+        p.date_enrolled,
+        p.patient_id,
+        p.program_date_created,
+        (SELECT COUNT(*) FROM temp_ovc_program_order c
+         WHERE c.patient_id = p.patient_id
+           AND (c.date_enrolled > IFNULL(p.date_enrolled, DATE('1000-01-01'))
+                OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id > p.patient_program_id))) + 1 AS index_desc
+FROM temp_ovc_patient_program p;
 
 ## adding the above indexes into the ovc_encounters table
 UPDATE ovc_encounters o INNER JOIN temp_ovc_program_index_asc top ON o.patient_program_id = top.patient_program_id
