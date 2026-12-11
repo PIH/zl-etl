@@ -56,7 +56,7 @@ create temporary table temp_vl_specimen
  ldl_value              double);
 insert into temp_vl_specimen
 select x.encounter_id,
-       (select group_concat(distinct concept_name(o.value_coded, @locale) separator ' | ')
+       (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
           from obs o where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @collDateEst),
        (select o.value_datetime from obs o
           where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @testResultsDate
@@ -113,7 +113,7 @@ select x.patient_id,
          inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
          where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
            and i.voided = 0 and i.patient_id = x.patient_id
-         order by i.preferred desc, i.date_created desc limit 1)
+         order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
 from (select patient_id from orders where concept_id = @VL_panel and voided = 0
       union
       select person_id from obs where voided = 0 and concept_id = @vl_construct) x;

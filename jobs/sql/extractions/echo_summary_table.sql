@@ -103,6 +103,7 @@ SET t.echo_date_prior = (
 SELECT cast(encounter_datetime AS date) FROM t_encounter_rank 
 WHERE erank=2
 AND patient_id = t.patient_id 
+ORDER BY encounter_id DESC
 LIMIT 1
 );
 
@@ -128,6 +129,7 @@ SELECT obs_value_coded_list(encounter_id, 'PIH','11994','en')
 FROM t_encounter_rank ver  
 WHERE erank = 2
 AND patient_id=t.patient_id
+ORDER BY encounter_id DESC
 LIMIT 1);
 
 UPDATE echo_summary_table t 

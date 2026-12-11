@@ -115,11 +115,11 @@ SELECT p.patient_id,
          INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
          WHERE (it.name = 'ZL EMR ID' OR it.uuid = 'ZL EMR ID')
            AND i.voided = 0 AND i.patient_id = p.patient_id
-         ORDER BY i.preferred DESC, i.date_created DESC LIMIT 1),
+         ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1),
        (SELECT enc.encounter_id FROM encounter enc
          WHERE enc.voided = 0 AND enc.patient_id = p.patient_id
            AND enc.encounter_type = @hivDispensingEncType
-         ORDER BY enc.encounter_datetime DESC LIMIT 1)
+         ORDER BY enc.encounter_datetime DESC, enc.encounter_id DESC LIMIT 1)
 FROM (SELECT DISTINCT patient_id FROM temp_status) p;
 
 -- next dispensing date from that encounter (first matching obs, as the original join did)

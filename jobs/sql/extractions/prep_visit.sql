@@ -450,8 +450,8 @@ drugs_discontinued       TEXT
 );
 INSERT INTO temp_prep_orders (encounter_id, drugs_prescribed, drugs_discontinued)
 SELECT o.encounter_id,
-	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action <> 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY o.order_id SEPARATOR ' | '),
-	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action = 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY o.order_id SEPARATOR ' | ')
+	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action <> 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY CASE WHEN o.order_action <> 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END SEPARATOR ' | '),
+	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action = 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY CASE WHEN o.order_action = 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END SEPARATOR ' | ')
 FROM orders o
 INNER JOIN drug_order d ON d.order_id = o.order_id
 INNER JOIN temp_prep_visit t ON t.encounter_id = o.encounter_id
