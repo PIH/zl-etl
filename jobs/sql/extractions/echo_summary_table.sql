@@ -321,6 +321,7 @@ SET t.dm1 =(
 		          AND o2.person_id =  t.patient_id
 		            and o2.concept_id = @diagnosis  -- diagnosis question
 		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		                );
 		               
@@ -338,6 +339,7 @@ SET t.dm2 =(
 		          AND o2.person_id =  t.patient_id
 		            and o2.concept_id = @diagnosis  -- diagnosis question
 		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		           );
 

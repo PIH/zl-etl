@@ -764,6 +764,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -771,9 +772,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_primary_diagnosis_stage_encounter_id ON temp_primary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_primary_diagnosis_stage_value_coded ON temp_primary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_primary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_primary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -783,13 +784,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis;
 CREATE TEMPORARY TABLE temp_primary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.primary_diagnosis SEPARATOR ' | ') primary_diagnosis
+encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') primary_diagnosis
                     FROM
                         temp_primary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
@@ -825,6 +826,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -832,9 +834,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_secondary_diagnosis_stage_encounter_id ON temp_secondary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_secondary_diagnosis_stage_value_coded ON temp_secondary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_secondary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_secondary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -844,13 +846,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.secondary_diagnosis SEPARATOR ' | ') secondary_diagnosis
+encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') secondary_diagnosis
                     FROM
                         temp_secondary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
