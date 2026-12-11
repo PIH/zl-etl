@@ -924,44 +924,6 @@ BEGIN
 END
 #
 /*
-  location_tag_ancestor
-  Walks up the location parent hierarchy from loc_id and returns the name of the
-  first ancestor (inclusive) that carries the given location tag. Returns NULL if
-  no tagged ancestor is found.
-*/
-#
-DROP FUNCTION IF EXISTS location_tag_ancestor;
-#
-CREATE FUNCTION location_tag_ancestor(loc_id INT, tag_name VARCHAR(255))
-    RETURNS VARCHAR(255)
-    DETERMINISTIC
-BEGIN
-    DECLARE current_id INT DEFAULT loc_id;
-    DECLARE loc_name   VARCHAR(255) DEFAULT NULL;
-    DECLARE parent_id  INT DEFAULT NULL;
-    DECLARE has_tag    TINYINT DEFAULT 0;
-
-    WHILE current_id IS NOT NULL DO
-        SELECT l.name, l.parent_location,
-               EXISTS(
-                   SELECT 1 FROM location_tag_map ltm
-                   INNER JOIN location_tag lt ON lt.location_tag_id = ltm.location_tag_id
-                   WHERE ltm.location_id = current_id AND lt.name = tag_name
-               )
-        INTO loc_name, parent_id, has_tag
-        FROM location l WHERE l.location_id = current_id;
-
-        IF has_tag THEN
-            RETURN loc_name;
-        END IF;
-
-        SET current_id = parent_id;
-    END WHILE;
-
-    RETURN NULL;
-END
-#
-/*
 Encounter Date
 */
 #
@@ -3394,7 +3356,7 @@ BEGIN
 
     RETURN ret;
     
-END
+END  
 #
 -- This function accepts encounter_id, mapping source, mapping code
 -- It will find a single, best observation that matches this, and return the value_text
@@ -4749,28 +4711,109 @@ RETURN ret;
 
 END
 #
--- This function accepts encounter_id, concept_id
--- It will find a single, best observation that matches this, and return the concept name
--- from the temporary table temp_obs
+-- This function accepts visit_id and concept_id, and will return the obs_id of the latest obs of that concept in that visit
 #
-DROP FUNCTION IF EXISTS obs_value_coded_from_temp_using_concept_id;
+DROP FUNCTION IF EXISTS latestObsInVisit;
 #
-CREATE FUNCTION obs_value_coded_from_temp_using_concept_id(_encounterId int(11), _concept_id int(11), _locale varchar(50))
-    RETURNS text
+CREATE FUNCTION latestObsInVisit (_visit_id_in int(11), _concept_id_in int (11))
+    RETURNS int(11)
     DETERMINISTIC
 
 BEGIN
 
-    DECLARE ret text;
+    DECLARE obs_id_out int(11);
 
-    select      concept_name(o.value_coded, _locale) into ret
-    from        temp_obs o
-    where       o.voided = 0
-      and       o.encounter_id = _encounterId
-      and       o.concept_id = _concept_id
-    order by o.obs_datetime desc, obs_id desc
+    select obs_id into obs_id_out
+    from obs o
+    inner join encounter e on e.encounter_id = o.encounter_id 
+    inner join visit v on v.visit_id = e.visit_id and v.visit_id = _visit_id_in
+    where o.voided = 0
+      and o.concept_id = _concept_id_in
+     order by o.obs_datetime desc, o.obs_id desc
     limit 1;
 
-    RETURN ret;
+    RETURN obs_id_out;
 
+END
+#
+-- This function accepts a location_id and a location tag name, walks up the location hierarchy from that location
+-- (inclusive), and returns the name of the first location that has the tag. Returns NULL if none has it.
+#
+DROP FUNCTION IF EXISTS location_tag_ancestor;
+#
+CREATE FUNCTION location_tag_ancestor(loc_id INT, tag_name VARCHAR(255))
+    RETURNS VARCHAR(255)
+    DETERMINISTIC
+BEGIN
+    DECLARE current_id INT DEFAULT loc_id;
+    DECLARE loc_name   VARCHAR(255) DEFAULT NULL;
+    DECLARE parent_id  INT DEFAULT NULL;
+    DECLARE has_tag    TINYINT DEFAULT 0;
+
+    WHILE current_id IS NOT NULL DO
+        SELECT l.name, l.parent_location,
+               EXISTS(
+                   SELECT 1 FROM location_tag_map ltm
+                   INNER JOIN location_tag lt ON lt.location_tag_id = ltm.location_tag_id
+                   WHERE ltm.location_id = current_id AND lt.name = tag_name
+               )
+        INTO loc_name, parent_id, has_tag
+        FROM location l WHERE l.location_id = current_id;
+
+        IF has_tag THEN
+            RETURN loc_name;
+        END IF;
+
+        SET current_id = parent_id;
+    END WHILE;
+
+    RETURN NULL;
+END
+#
+/*
+This function accepts a patient id, concept_id of a question concept and concept_id of an answer concept
+It will return a boolean set to 1 if that question and answer has EVER been recorded for a patient since the datetime passed in.
+Null can be passed in as the datetime if it is to be disregarded.
+it looks at the temp_obs table created within a script for this
+*/
+#
+DROP FUNCTION IF EXISTS answerEverExists_from_temp_using_concept_id;
+#
+CREATE FUNCTION answerEverExists_from_temp_using_concept_id(_patient_id int(11), _question_concept_id int(11), _answer_concept_id int(11), _begin_datetime datetime)
+    RETURNS boolean
+    DETERMINISTIC
+BEGIN
+  DECLARE ret boolean;
+select if(obs_id is null,0,1) into ret
+from temp_obs o where o.voided =0
+	and o.person_id = _patient_id
+	and o.concept_id = _question_concept_id
+	and o.value_coded  = _answer_concept_id
+	and (o.obs_datetime >= _begin_datetime or _begin_datetime is null)
+	limit 1;
+    RETURN ret;
+END
+#
+-- This function accepts patient_id, concept_id and locale, and returns the coded answers (as a list) of that concept
+-- in the patient's latest encounter that recorded it, from temp_obs
+#
+DROP FUNCTION IF EXISTS last_value_coded_list_from_temp_using_concept_id;
+#
+CREATE FUNCTION last_value_coded_list_from_temp_using_concept_id(_patient_id int(11), _concept_id int(11), _locale varchar(50))
+    RETURNS text
+    DETERMINISTIC
+BEGIN
+    DECLARE ret text;
+    select group_concat(distinct concept_name(o.value_coded, 'en') order by concept_name(o.value_coded, 'en') separator ' | ') into ret
+    from obs o
+    where o.voided = 0
+    and o.concept_id = _concept_id
+    and o.encounter_id =
+    	(select encounter_id from
+		 temp_obs o
+		 where o.voided = 0
+ 		and o.person_id =  _patient_id
+ 		and o.concept_id =  _concept_id
+ 		order by obs_datetime desc, obs_id desc limit 1);
+    RETURN ret;
 END
