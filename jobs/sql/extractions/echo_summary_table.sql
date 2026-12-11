@@ -69,7 +69,8 @@ SELECT t.*,(
     SELECT COUNT(*)
     FROM patient_echo_encounters2 AS x
     WHERE x.patient_id = t.patient_id
-    AND x.encounter_datetime > t.encounter_datetime
+    AND (x.encounter_datetime > t.encounter_datetime
+         OR (x.encounter_datetime = t.encounter_datetime AND x.encounter_id > t.encounter_id))
 ) + 1 AS erank
 FROM patient_echo_encounters t
 ORDER BY t.patient_id, erank;
