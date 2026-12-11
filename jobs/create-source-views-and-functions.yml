@@ -5,8 +5,9 @@
 # The purpose of this job is to ensure views, functions, and other database objects exist on the source system
 # to facilitate queries.
 
-# Note: Each file executed here is added during the build process, as they are copied from the report config
-# You can see the setup of this in the pom.xml file.
+# Each file executed here is kept in this project, under jobs/sql/utils. create_functions.sql and
+# create_views.sql are copies of the ones in pihemr (backend_configuration/pih/liquibase/sql), plus this
+# project's own changes: keep them in step when pihemr's files change.
 
 type: "job-pipeline"
 description: "Create source views and functions for ${siteName}"
