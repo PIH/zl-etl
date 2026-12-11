@@ -95,7 +95,7 @@ AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_progra
 AND pp.voided = 0
 AND ps.voided = 0
 AND pws.concept_id IN (concept_from_mapping('PIH','11582'),concept_from_mapping('PIH','11583'),concept_from_mapping('PIH','1345'),concept_from_mapping('PIH','2224'))
-ORDER BY cast(ps.start_date AS date) DESC 
+ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
 LIMIT 1 );
 
 -- Treatment Status
@@ -111,7 +111,7 @@ AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_progra
 AND pp.voided = 0
 AND ps.voided = 0
 AND pws.concept_id IN (concept_from_mapping('PIH','10364'),concept_from_mapping('PIH','10359'))
-ORDER BY cast(ps.start_date AS date) DESC 
+ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
 LIMIT 1 );
 
 -- Latest Stage

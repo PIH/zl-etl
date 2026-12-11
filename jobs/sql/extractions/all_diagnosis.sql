@@ -188,7 +188,7 @@ left join person pe on pe.person_id = p.patient_id
 left join person_address a on a.person_address_id =
       (select a2.person_address_id from person_address a2
        where a2.person_id = p.patient_id
-       order by a2.preferred desc, a2.date_created desc limit 1);
+       order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1);
 
 -- user names and encounter type names (small tables; function runs once per user / type)
 DROP TEMPORARY TABLE IF EXISTS temp_dx_users;

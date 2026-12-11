@@ -101,7 +101,7 @@ set zl_emr_id = zlemr(t.patient_id);
 -- HIV EMR V1
 UPDATE temp_patient t
 INNER JOIN
-   (SELECT patient_id, GROUP_CONCAT(identifier) 'ids'
+   (SELECT patient_id, GROUP_CONCAT(identifier ORDER BY pid.patient_identifier_id) 'ids'
     FROM patient_identifier pid
     WHERE pid.voided = 0
     AND pid.identifier_type = @hiv_id
@@ -112,7 +112,7 @@ SET t.hivemr_v1_id = ids.ids;
 -- DOSSIER ID
 UPDATE temp_patient t
 INNER JOIN
-   (SELECT patient_id, GROUP_CONCAT(identifier) 'ids'
+   (SELECT patient_id, GROUP_CONCAT(identifier ORDER BY pid.patient_identifier_id) 'ids'
     FROM patient_identifier pid
     WHERE pid.voided = 0
     AND pid.identifier_type = @dossier
@@ -163,7 +163,7 @@ set patient_registration_date =
 
 update temp_patient t 
 set user_entered =
-	(select person_name_of_user(e.creator) from encounter e where e.patient_id = t.patient_id and e.voided = 0 and e.encounter_type = @regEncId limit 1);
+	(select person_name_of_user(e.creator) from encounter e where e.patient_id = t.patient_id and e.voided = 0 and e.encounter_type = @regEncId order by e.encounter_id limit 1);
 
 
 set @civil_status = CONCEPT_FROM_MAPPING('PIH','CIVIL STATUS');
@@ -626,7 +626,7 @@ GROUP BY person_id;
 UPDATE temp_hiv_dispensing t SET last_pickup_date = (SELECT max(encounter_datetime) FROM encounter e WHERE voided = 0 AND t.person_id = e.patient_id GROUP BY e.patient_id);
 
 UPDATE temp_hiv_dispensing t SET latest_encounter = (SELECT encounter_id FROM encounter e WHERE encounter_type = @hiv_dispensing_encounter
-AND voided = 0 AND t.person_id = patient_id and e.encounter_datetime = last_pickup_date limit 1);
+AND voided = 0 AND t.person_id = patient_id and e.encounter_datetime = last_pickup_date order by e.encounter_id desc limit 1);
 
 UPDATE temp_hiv_dispensing t SET last_pickup_months_dispensed =  OBS_VALUE_NUMERIC(t.latest_encounter, 'PIH', '3102');
 
@@ -840,7 +840,7 @@ update temp_patient t
 inner join temp_partner_status tps on tps_id =
 	(select tps2.tps_id from temp_partner_status2 tps2
 	where tps2.patient_id = t.patient_id 
-	order by tps2.status_datetime desc limit 1)
+	order by tps2.status_datetime desc, tps2.tps_id desc limit 1)
 set t.partner_hiv_status = tps.status;
 
 update temp_patient 

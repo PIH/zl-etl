@@ -99,7 +99,7 @@ AND e.voided = 0 GROUP BY encounter_id
 );
 
 # services
-UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')) FROM obs o WHERE
+UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY o.obs_id) FROM obs o WHERE
 ovc.encounter_id = o.encounter_id AND o. concept_id = CONCEPT_FROM_MAPPING('PIH', 'Service or program') AND o.voided = 0);
 
 # other service or program

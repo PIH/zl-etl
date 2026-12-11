@@ -217,7 +217,7 @@ SET tc.visit_location = l.location_name,
 -- UPDATE temp_covid_visit SET case_condition = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '159640', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '159640')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -229,7 +229,7 @@ set t.case_condition = i.ret;
 -- UPDATE temp_covid_visit SET overall_condition = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '159640', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '159640')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -447,7 +447,7 @@ set room_air = if(o.concept_id is null, null,'1' );
 -- UPDATE temp_covid_visit SET cap_refill = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '165890', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '165890')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -463,7 +463,7 @@ set t.cap_refill_time = o.value_numeric
 -- UPDATE temp_covid_visit SET pain = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '166000', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '166000')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -474,7 +474,7 @@ set t.pain = i.ret;
 -- UPDATE temp_covid_visit SET general_exam = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1119', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1119')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -489,7 +489,7 @@ set t.general_findings = o.value_text;
 -- UPDATE temp_covid_visit SET heent = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1122', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1122')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -504,7 +504,7 @@ set t.heent_findings = o.value_text;
 -- UPDATE temp_covid_visit SET neck = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '163388', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '163388')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -520,7 +520,7 @@ set t.neck_findings = o.value_text
 -- UPDATE temp_covid_visit SET chest = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1123', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1123')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -536,7 +536,7 @@ set t.chest_findings = o.value_text
 -- UPDATE temp_covid_visit SET cardiac = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1124', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1124')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -552,7 +552,7 @@ set t.cardiac_findings = o.value_text
 -- UPDATE temp_covid_visit SET abdominal = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1125', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1125')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -568,7 +568,7 @@ set t.abdominal_findings = o.value_text
 -- UPDATE temp_covid_visit SET urogenital = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1126', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1126')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -584,7 +584,7 @@ set t.urogenital_findings = o.value_text
 -- UPDATE temp_covid_visit SET rectal = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '163746', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '163746')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -600,7 +600,7 @@ set t.rectal_findings = o.value_text
 -- UPDATE temp_covid_visit SET musculoskeletal = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1128', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1128')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -616,7 +616,7 @@ set t.musculoskeletal_findings = o.value_text
 -- UPDATE temp_covid_visit SET lymph = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1121', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1121')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -632,7 +632,7 @@ set t.lymph_findings = o.value_text
 -- UPDATE temp_covid_visit SET skin = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1120', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1120')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -648,7 +648,7 @@ set t.skin_findings = o.value_text
 -- UPDATE temp_covid_visit SET neuro = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '1129', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '1129')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -664,7 +664,7 @@ set t.neuro_findings = o.value_text
 -- UPDATE temp_covid_visit SET avpu = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '162643', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '162643')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id
@@ -778,7 +778,7 @@ set t.other_medication = o.value_text
 -- UPDATE temp_covid_visit SET supportive_care = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '165995', 'en');
 update temp_covid_visit t 
 inner join 
-	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') separator ' | ') as ret
+	(select o.encounter_id, GROUP_CONCAT(distinct  concept_name(o.value_coded,'en') order by concept_name(o.value_coded,'en') separator ' | ') as ret
 	from temp_covid_obs o
 	where o.concept_id = concept_from_mapping('CIEL', '165995')
 	group by o.encounter_id) i on i.encounter_id = t.encounter_id

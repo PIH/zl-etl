@@ -179,7 +179,7 @@ update temp_mh_patient t
 inner join person_address a on a.person_address_id =
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
-	order by preferred desc, date_created desc limit 1)
+	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
 set 	t.department = a.state_province,
 	t.commune = a.city_village,
 	t.section = a.address3,
@@ -559,7 +559,7 @@ SET hospitalize_due_to_suicide_risk =
 
 -- note that this question is the same as used elsewhere on the form, hence the hardcoding of the answers here
 update temp_mh_encounters t set psychological_intervention = 
-    (select group_concat(distinct concept_name(o.value_coded, @locale) separator ' | ') 
+    (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ') 
     from temp_obs o
     where o.voided = 0
       and o.encounter_id = t.encounter_id

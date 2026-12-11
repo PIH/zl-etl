@@ -381,7 +381,7 @@ set t.location_id =
 		and pit.name = 'ZL EMR ID'
 	where pi.patient_id = t.patient_id
 	and pi.voided = 0
-	order by pi.preferred desc, pi.date_created asc
+	order by pi.preferred desc, pi.date_created asc, pi.patient_identifier_id asc
 	limit 1)
 where t.location_id is null;
 

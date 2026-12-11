@@ -162,8 +162,8 @@ CREATE TEMPORARY TABLE temp_covid_lab_specimen_source
             obs_group_id,
             concept_id,
             CONCEPT_NAME(concept_id, 'en'),
-            GROUP_CONCAT(value_coded),
-            GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') SEPARATOR " | ") specimen_source
+            GROUP_CONCAT(value_coded ORDER BY obs_id),
+            GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY obs_id SEPARATOR " | ") specimen_source
         FROM obs WHERE voided = 0 AND
                 concept_id = CONCEPT_FROM_MAPPING('CIEL', '159959') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs)
         GROUP BY obs_group_id

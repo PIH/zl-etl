@@ -199,6 +199,7 @@ set t.latest_processed_obs_id =
 	and o.voided= 0
 	and o.concept_id in (@process_date_id , @accession_number_id,  @specimen_sent_id,  @specimen_sent_date_id, @specimen_returned_date_id)
 	and o.date_created =t.process_date_entered
+order by o.obs_id desc
 limit 1);
 
 update temp_pathology t
@@ -266,6 +267,7 @@ set t.latest_results_obs_id =
 	and o.voided= 0
 	and o.concept_id in (@results_note_id , @results_date_id,  @post_result_dx_id,  @file_uploaded_id, @confirmed_cancer_id)
 	and o.date_created =t.result_date_entered
+	order by o.obs_id desc
 	limit 1);
 
 update temp_pathology t

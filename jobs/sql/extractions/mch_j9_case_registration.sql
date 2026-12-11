@@ -49,7 +49,7 @@ where pp.patient_program_id =
          	and pp2.voided = 0  
          	and pp2.date_completed is null
          	and (@minEnrollmentDate is null or pp2.date_enrolled >= @minEnrollmentDate)
-         	order by pp2.date_enrolled desc limit 1);
+         	order by pp2.date_enrolled desc, pp2.patient_program_id desc limit 1);
 
 create index temp_J9_patients_pi on temp_J9_patients(patient_id);
 
@@ -129,7 +129,7 @@ update temp_J9_patients t
 inner join obs o on o.obs_id =
 	(select o2.obs_id from temp_mg_obs o2
 	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc limit 1)
+	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
 set t.J9_group = o.value_text;
 
 -- ------------- latest expected delivery date -------------------------
@@ -147,7 +147,7 @@ update temp_J9_patients t
 inner join obs o on o.obs_id =
 	(select o2.obs_id from temp_edd_obs o2
 	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc limit 1)
+	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
 set t.estimated_delivery_date = date(o.value_datetime);
 
 -- ------------- latest actual delivery date -------------------------
@@ -165,7 +165,7 @@ update temp_J9_patients t
 inner join obs o on o.obs_id =
 	(select o2.obs_id from temp_add_obs o2
 	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc limit 1)
+	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
 set t.actual_delivery_date = date(o.value_datetime);
 
 -- Baby's mother: return dossier id of mother (parent who is female) if the patient is < 1 year
