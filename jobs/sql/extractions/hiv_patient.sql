@@ -748,15 +748,21 @@ CREATE INDEX temp_hiv_art_patient ON temp_hiv_art (patient_id);
 
 set @ART_order_reason = concept_from_mapping( 'CIEL','138405');
 
--- the following will add the first row (sorted by date_activated, date_created, order_id) for each patient
-INSERT INTO temp_hiv_art (patient_id,order_id,art_start_date,initial_art_regimen)
-	SELECT o2.patient_id, o2.order_id, o2.date_activated , concept_name(o2.concept_id ,'en') FROM
-		(SELECT o.* FROM orders o
-		WHERE o.order_reason = @ART_order_reason 
-		ORDER BY date_activated, date_created, order_id ) o2
-	GROUP BY o2.patient_id
-	ORDER BY patient_id 
+-- the first ART order (by date_activated, date_created, order_id) for each patient
+-- (a GROUP BY over an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
+INSERT INTO temp_hiv_art (patient_id)
+	SELECT DISTINCT o.patient_id FROM orders o
+	WHERE o.order_reason = @ART_order_reason
 ;
+
+UPDATE temp_hiv_art t SET t.order_id =
+	(SELECT o.order_id FROM orders o
+	WHERE o.patient_id = t.patient_id AND o.order_reason = @ART_order_reason
+	ORDER BY o.date_activated, o.date_created, o.order_id LIMIT 1);
+
+UPDATE temp_hiv_art t INNER JOIN orders o ON o.order_id = t.order_id
+SET t.art_start_date = o.date_activated,
+	t.initial_art_regimen = concept_name(o.concept_id, 'en');
 
 
 UPDATE temp_hiv_art t set art_regimen = ActiveDrugConceptNameList(t.patient_id, 'CIEL','138405','en');
@@ -859,16 +865,18 @@ set biometrics_collected = 1,
 update temp_patient set  biometrics_collected = 0, biometrics_collector = null where biometrics_collected is null;
 
 
+-- the latest program enrollment ended by a transfer (by date_enrolled, then patient_program_id)
+-- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
 update temp_patient t
-inner join (
-    select p.patient_id, p.location_id, p.date_completed
+inner join patient_program latest_transfer_program
+on latest_transfer_program.patient_program_id =
+    (select p.patient_program_id
     from patient_program p
-    where p.outcome_concept_id = @transfer_to_zl
+    where p.patient_id = t.patient_id
+      and p.outcome_concept_id = @transfer_to_zl
       and p.voided = 0
-    order by p.date_enrolled desc
-) as latest_transfer_program
-on latest_transfer_program.patient_id = t.patient_id
-SET 
+    order by p.date_enrolled desc, p.patient_program_id desc limit 1)
+SET
     t.transfer_from_location = location_name(latest_transfer_program.location_id),
     t.transfer_from_date = latest_transfer_program.date_completed;
 

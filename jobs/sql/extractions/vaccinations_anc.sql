@@ -35,31 +35,34 @@ where patient_id in
 
 ## ADD IDENTIFIERS TO PATIENT TABLE
 
+-- each patient's earliest identifier of the type (by date_created, then patient_identifier_id)
+-- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
 update temp_patient p
-    inner join
-    (select i.patient_id, i.identifier
+    inner join patient_identifier dos
+    on dos.patient_identifier_id =
+    (select i.patient_identifier_id
      from patient_identifier i
               inner join patient_identifier_type pit on i.identifier_type = pit.patient_identifier_type_id
-     where i.voided = 0
+     where i.patient_id = p.patient_id
+       and i.voided = 0
        and pit.name = 'Nimewo Dosye'
-     order by i.date_created asc
-    ) dos
-    on p.patient_id = dos.patient_id
+     order by i.date_created asc, i.patient_identifier_id asc limit 1)
 set p.dossier_num = dos.identifier;
 
 update temp_patient p
-    inner join
-    (select i.patient_id, i.identifier, l.name as location_name
+    inner join patient_identifier dos
+    on dos.patient_identifier_id =
+    (select i.patient_identifier_id
      from patient_identifier i
               inner join patient_identifier_type pit on i.identifier_type = pit.patient_identifier_type_id
-              inner join location l on i.location_id = l.location_id
-     where i.voided = 0
+              inner join location l2 on i.location_id = l2.location_id
+     where i.patient_id = p.patient_id
+       and i.voided = 0
        and pit.name = 'ZL EMR ID'
-     order by i.date_created asc
-    ) dos
-    on p.patient_id = dos.patient_id
+     order by i.date_created asc, i.patient_identifier_id asc limit 1)
+    inner join location l on l.location_id = dos.location_id
 set p.zlemr_id       = dos.identifier,
-    p.loc_registered = dos.location_name;
+    p.loc_registered = l.name;
 
 
 ## START BUILDING VACCINATION TABLE

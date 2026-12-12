@@ -35,12 +35,13 @@ CREATE TEMPORARY TABLE temp_tb_smear_results
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
 # patient and encounter IDs
-INSERT INTO temp_tb_smear_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator)
-SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'smear', 'performed', date_created, creator FROM obs WHERE voided = 0 AND
+INSERT INTO temp_tb_smear_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
+SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'smear', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
 
 # specimen collection date estimated
@@ -78,12 +79,13 @@ CREATE TEMPORARY TABLE temp_tb_culture_results
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
 # patient and encounter IDs
-INSERT INTO temp_tb_culture_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator)
-SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'culture', 'performed', date_created, creator FROM obs WHERE voided = 0 AND
+INSERT INTO temp_tb_culture_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
+SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'culture', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
 
 # specimen collection date estimated
@@ -121,12 +123,13 @@ CREATE TEMPORARY TABLE temp_tb_genxpert_results
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
 # patient and encounter IDs
-INSERT INTO temp_tb_genxpert_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator)
-SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'genxpert', 'performed', date_created, creator FROM obs WHERE voided = 0 AND
+INSERT INTO temp_tb_genxpert_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
+SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'genxpert', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
     concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202');
 
 # sample taken date
@@ -168,12 +171,13 @@ CREATE TEMPORARY TABLE temp_tb_skin_results
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
 # patient and encounter IDs
-INSERT INTO temp_tb_skin_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator)
-SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'skin test', 'performed', date_created, creator FROM obs WHERE voided = 0 AND
+INSERT INTO temp_tb_skin_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
+SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'skin test', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST');
 
 # specimen collection date estimated
@@ -216,11 +220,12 @@ CREATE TEMPORARY TABLE temp_reason_no_smear
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
-INSERT INTO temp_reason_no_smear(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator)
-SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'smear', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
+INSERT INTO temp_reason_no_smear(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
+SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'smear', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
     ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
 
 UPDATE temp_reason_no_smear trs INNER JOIN obs o ON o.voided = 0 AND trs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Date of test results')
@@ -246,11 +251,12 @@ CREATE TEMPORARY TABLE temp_reason_no_culture
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
-INSERT INTO temp_reason_no_culture(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator)
-SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'culture', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
+INSERT INTO temp_reason_no_culture(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
+SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'culture', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
     ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
 
 UPDATE temp_reason_no_culture trs INNER JOIN obs o ON o.voided = 0 AND trs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Date of test results')
@@ -276,11 +282,12 @@ CREATE TEMPORARY TABLE temp_reason_no_genxpert
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
-INSERT INTO temp_reason_no_genxpert(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator)
-SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'genxpert', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
+INSERT INTO temp_reason_no_genxpert(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
+SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'genxpert', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
     ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202');
 
 UPDATE temp_reason_no_genxpert trs INNER JOIN encounter e ON e.voided = 0 AND trs.encounter_id = e.encounter_id
@@ -311,7 +318,8 @@ DROP TEMPORARY TABLE IF EXISTS temp_tb_final_query;
     date_created                DATETIME,
     creator                     INT,
     index_asc                   INT(11),
-    index_desc                  INT(11)
+    index_desc                  INT(11),
+    obs_id                      INT(11)
 );
 
 INSERT INTO temp_tb_final_query 
@@ -327,8 +335,9 @@ SELECT null,rsn.* FROM temp_reason_no_smear rsn
 UNION ALL
 SELECT null,rnc.* FROM temp_reason_no_culture rnc
 UNION ALL
+-- obs_id last, so rows in the same encounter are numbered in the same order on every engine
 SELECT null,rng.* FROM temp_reason_no_genxpert rng
-ORDER BY patient_id, encounter_id;
+ORDER BY patient_id, encounter_id, obs_id;
 
 -- The indexes are calculated using the specimen collection date
 -- ordered by patient, encounter, specimen collection date, date created, test type, then tb_lab_result_id
