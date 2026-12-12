@@ -69,7 +69,8 @@ SELECT t.*,(
     SELECT COUNT(*)
     FROM patient_echo_encounters2 AS x
     WHERE x.patient_id = t.patient_id
-    AND x.encounter_datetime > t.encounter_datetime
+    AND (x.encounter_datetime > t.encounter_datetime
+         OR (x.encounter_datetime = t.encounter_datetime AND x.encounter_id > t.encounter_id))
 ) + 1 AS erank
 FROM patient_echo_encounters t
 ORDER BY t.patient_id, erank;
@@ -103,6 +104,7 @@ SET t.echo_date_prior = (
 SELECT cast(encounter_datetime AS date) FROM t_encounter_rank 
 WHERE erank=2
 AND patient_id = t.patient_id 
+ORDER BY encounter_id DESC
 LIMIT 1
 );
 
@@ -128,6 +130,7 @@ SELECT obs_value_coded_list(encounter_id, 'PIH','11994','en')
 FROM t_encounter_rank ver  
 WHERE erank = 2
 AND patient_id=t.patient_id
+ORDER BY encounter_id DESC
 LIMIT 1);
 
 UPDATE echo_summary_table t 
@@ -319,6 +322,7 @@ SET t.dm1 =(
 		          AND o2.person_id =  t.patient_id
 		            and o2.concept_id = @diagnosis  -- diagnosis question
 		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		                );
 		               
@@ -336,6 +340,7 @@ SET t.dm2 =(
 		          AND o2.person_id =  t.patient_id
 		            and o2.concept_id = @diagnosis  -- diagnosis question
 		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		           );
 

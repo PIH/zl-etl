@@ -31,13 +31,23 @@ create index temp_contacts_pp_id on temp_contacts (latest_patient_program_id);
 
 -- loads temp table with all contacts entered
 -- note that the contact_index numbers the contacts within patients 
-insert into temp_contacts (contact_index,patient_id,concept_obs_group_id,reference_date)
-select @r:= IF(@u = person_id, @r + 1,1),@u:=person_id, obs_id, obs_datetime 
+insert into temp_contacts (patient_id,concept_obs_group_id,reference_date)
+select person_id, obs_id, obs_datetime 
 from obs o 
 where o.voided = 0
 and concept_id = concept_from_mapping('PIH','13182')
 order by person_id, o.obs_datetime asc, obs_id asc
 ;
+
+drop temporary table if exists temp_contacts_order;
+create temporary table temp_contacts_order (index (patient_id, reference_date, concept_obs_group_id))
+select patient_id, reference_date, concept_obs_group_id from temp_contacts;
+
+update temp_contacts t set t.contact_index =
+    (select count(*) from temp_contacts_order c
+     where c.patient_id = t.patient_id
+       and (c.reference_date < t.reference_date
+            or (c.reference_date = t.reference_date and c.concept_obs_group_id < t.concept_obs_group_id))) + 1;
 
 update temp_contacts t
 set latest_patient_program_id = mostRecentPatientProgramId(t.patient_id, @hivProgram);

@@ -137,7 +137,7 @@ SET tt.ncd_status = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
-	ORDER BY ps.start_date DESC , concept_name(pws.concept_id , 'en')   ASC 
+	ORDER BY ps.start_date DESC , concept_name(pws.concept_id , 'en')   ASC, ps.patient_state_id DESC
 	LIMIT 1
 )
 ;
@@ -150,7 +150,7 @@ SET tt.ncd_status_date = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
-	ORDER BY ps.start_date  DESC 
+	ORDER BY ps.start_date  DESC, ps.patient_state_id DESC
 	LIMIT 1
 ) 
 ;
@@ -233,7 +233,7 @@ SET  tt.dm_type =(
 		           AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
 		            and o2.concept_id = concept_from_mapping('PIH','3064')  -- diagnosis question
 		                and concept_in_set(o2.value_coded, concept_from_mapping('PIH','11501'))=1 -- answer in diabetes set 
-		order by o2.obs_datetime desc limit 1);
+		order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 -- --------------------------------------------------  Heart Failure TYPE ------------------------------------------------------------------------------------------------------------------
 UPDATE ncd_patient_table tt 
@@ -253,7 +253,7 @@ select CASE WHEN value_coded=concept_from_mapping('PIH','5016')  THEN 'cardiomyo
              AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
             and o2.concept_id = concept_from_mapping('PIH','3064')  -- diagnosis question
             and concept_in_set(o2.value_coded, concept_from_mapping('PIH','11499'))=1 -- answer in heart failure diagnosis set 
-order by o2.obs_datetime desc limit 1);
+order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 -- ----------------------------------------------------------- NYHA ----------------------------------------------------------
 UPDATE ncd_patient_table tt 
@@ -270,7 +270,7 @@ END AS 'nyha_class'
             AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
             AND o2.person_id =  tt.patient_id 
             and o2.concept_id = concept_from_mapping('PIH','3139')  -- diagnosis question
-order by o2.obs_datetime desc limit 1);
+order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 
 
@@ -303,7 +303,7 @@ SET  tt.cardiomyopathy =(
 		            concept_from_mapping('PIH','7940'), concept_from_mapping('PIH','3129') , concept_from_mapping('PIH','4002') , concept_from_mapping('PIH','3130') ,
 		            concept_from_mapping('PIH','5016') 
 		            )
-		            ORDER BY person_id,encounter_id DESC
+		            ORDER BY person_id,encounter_id DESC, o2.obs_id DESC
 		            LIMIT 1 
            );
           

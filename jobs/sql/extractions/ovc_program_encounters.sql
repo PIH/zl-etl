@@ -99,7 +99,7 @@ AND e.voided = 0 GROUP BY encounter_id
 );
 
 # services
-UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')) FROM obs o WHERE
+UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY o.obs_id) FROM obs o WHERE
 ovc.encounter_id = o.encounter_id AND o. concept_id = CONCEPT_FROM_MAPPING('PIH', 'Service or program') AND o.voided = 0);
 
 # other service or program
@@ -221,53 +221,39 @@ SELECT tp.patient_program_id a_ppid from ovc_encounters tp
 
 ########## indexes
 # program indexes (note this is done on the temp_ovc_patient_program table since its a 1 row per patient program id)
+# ordered by date_enrolled (can be null: null sorts first), then patient_program_id (unique per row)
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_order;
+CREATE TEMPORARY TABLE temp_ovc_program_order (INDEX (patient_id, date_enrolled, patient_program_id))
+SELECT patient_id, IFNULL(date_enrolled, DATE('1000-01-01')) AS date_enrolled, patient_program_id FROM temp_ovc_patient_program;
+
 ### ascending
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_index_asc;
 CREATE TEMPORARY TABLE temp_ovc_program_index_asc
-(
-    SELECT
-            patient_program_id,
-            date_enrolled,
-            date_completed,
-            patient_id,
-            program_date_created,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_program_id,
-            date_enrolled,
-            date_completed,
-            program_date_created,
-            patient_id,
-            @u:= patient_id
-      FROM temp_ovc_patient_program,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, date_enrolled ASC, patient_program_id ASC, program_date_created ASC
-        ) index_ascending );
+SELECT
+        p.patient_program_id,
+        p.date_enrolled,
+        p.date_completed,
+        p.patient_id,
+        p.program_date_created,
+        (SELECT COUNT(*) FROM temp_ovc_program_order c
+         WHERE c.patient_id = p.patient_id
+           AND (c.date_enrolled < IFNULL(p.date_enrolled, DATE('1000-01-01'))
+                OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id < p.patient_program_id))) + 1 AS index_asc
+FROM temp_ovc_patient_program p;
 
 ## descending
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_index_desc;
 CREATE TEMPORARY TABLE temp_ovc_program_index_desc
-(
-    SELECT
-            patient_program_id,
-            date_enrolled,
-            patient_id,
-            program_date_created,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_program_id,
-            date_enrolled,
-            program_date_created,
-            patient_id,
-            @u:= patient_id
-      FROM temp_ovc_patient_program,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, date_enrolled DESC, patient_program_id DESC, program_date_created DESC
-        ) index_descending );
+SELECT
+        p.patient_program_id,
+        p.date_enrolled,
+        p.patient_id,
+        p.program_date_created,
+        (SELECT COUNT(*) FROM temp_ovc_program_order c
+         WHERE c.patient_id = p.patient_id
+           AND (c.date_enrolled > IFNULL(p.date_enrolled, DATE('1000-01-01'))
+                OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id > p.patient_program_id))) + 1 AS index_desc
+FROM temp_ovc_patient_program p;
 
 ## adding the above indexes into the ovc_encounters table
 UPDATE ovc_encounters o INNER JOIN temp_ovc_program_index_asc top ON o.patient_program_id = top.patient_program_id
@@ -282,188 +268,117 @@ DROP TEMPORARY TABLE IF EXISTS temp_non_null_hiv_status;
 CREATE TEMPORARY TABLE temp_non_null_hiv_status
 SELECT * FROM ovc_encounters WHERE hiv_status IS NOT NULL AND ovc_program_enrollment_date IS NOT NULL AND encounter_date IS NOT NULL;
 
-# ascending
-DROP TEMPORARY TABLE IF EXISTS temp_hiv_index_asc;
-CREATE TEMPORARY TABLE temp_hiv_index_asc
-(
-    SELECT
-			person_id,
-			patient_program_id,
-			encounter_id,
-			encounter_date,
-            date_entered,
-            user_entered,
-			ovc_program_enrollment_date,
-			ovc_program_completion_date,
-			hiv_status,
-			state,
-			patient_state_id,
-			program_status_start_date,
-			program_status_end_date,
-            index_asc_hiv
-    FROM (SELECT
-            @v:= IF(@x <> patient_program_id, @v:=1, IF(@w <> hiv_status, @v + 1, @v)) index_asc_hiv,
-            person_id,
-			patient_program_id,
-			encounter_id,
-			encounter_date,
-            date_entered,
-            user_entered,
-			ovc_program_enrollment_date,
-			ovc_program_completion_date,
-			hiv_status,
-			state,
-			patient_state_id,
-			program_status_start_date,
-			program_status_end_date,
-            @w:= IFNULL(hiv_status, @w),
-            @x:= patient_program_id
-      FROM temp_non_null_hiv_status,
-            (SELECT @w:= ' ') AS w,
-            (SELECT @x:= 0) AS x,
-            (SELECT @v:= 0) AS v
-      ORDER BY person_id, patient_program_id ASC, encounter_date ASC
-        ) index_ascending);
+# Each program's encounters are ordered by encounter_date, encounter_id. The index starts at 1 on the program's first
+# encounter and goes up by 1 on each encounter whose hiv_status differs from the encounter before it.
+# Ascending counts from the first encounter, descending from the last.
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_order;
+CREATE TEMPORARY TABLE temp_hiv_order (INDEX (patient_program_id, encounter_date, encounter_id))
+SELECT patient_program_id, encounter_date, encounter_id, hiv_status FROM temp_non_null_hiv_status;
 
-## descending
-DROP TEMPORARY TABLE IF EXISTS temp_hiv_index_desc;
-CREATE TEMPORARY TABLE temp_hiv_index_desc
-(
-    SELECT
-            person_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            ovc_program_enrollment_date,
-            ovc_program_completion_date,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            index_desc_hiv
-FROM (SELECT
-            @v:= IF(@x <> patient_program_id, @v:=1, IF(@w <> hiv_status, @v + 1, @v)) index_desc_hiv,
-            person_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            ovc_program_enrollment_date,
-            ovc_program_completion_date,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            @w:= IFNULL(hiv_status, @w),
-            @x:= patient_program_id
-      FROM temp_non_null_hiv_status,
-            (SELECT @w:= ' ') AS w,
-            (SELECT @x:= 0) AS x,
-            (SELECT @v:= 0) AS v
-      ORDER BY person_id, patient_program_id DESC, encounter_date DESC
-        ) index_descending);
+# hiv_status of the encounter before (previous_asc) and after (previous_desc), null if none
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_changes;
+CREATE TEMPORARY TABLE temp_hiv_changes
+SELECT t.patient_program_id, t.encounter_date, t.encounter_id, t.hiv_status,
+    (SELECT c.hiv_status FROM temp_hiv_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND (c.encounter_date < t.encounter_date
+            OR (c.encounter_date = t.encounter_date AND c.encounter_id < t.encounter_id))
+     ORDER BY c.encounter_date DESC, c.encounter_id DESC
+     LIMIT 1) AS previous_asc,
+    t.hiv_status AS previous_desc -- same type, set below
+FROM temp_non_null_hiv_status t;
+
+UPDATE temp_hiv_changes t SET t.previous_desc =
+    (SELECT c.hiv_status FROM temp_hiv_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND (c.encounter_date > t.encounter_date
+            OR (c.encounter_date = t.encounter_date AND c.encounter_id > t.encounter_id))
+     ORDER BY c.encounter_date ASC, c.encounter_id ASC
+     LIMIT 1);
+
+CREATE INDEX temp_hiv_changes_ei ON temp_hiv_changes (encounter_id);
+
+# change rows: no encounter before, or a different hiv_status (hiv_status is never null here)
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_change_order;
+CREATE TEMPORARY TABLE temp_hiv_change_order (INDEX (patient_program_id, encounter_date, encounter_id))
+SELECT patient_program_id, encounter_date, encounter_id,
+    NOT (previous_asc <=> hiv_status) AS change_asc,
+    NOT (previous_desc <=> hiv_status) AS change_desc
+FROM temp_hiv_changes;
 
 ## adding the above indexes into the ovc_encounters table
-UPDATE ovc_encounters o INNER JOIN temp_hiv_index_asc th ON o.encounter_id = th.encounter_id
-SET o.index_asc_hiv_status = th.index_asc_hiv;
+UPDATE ovc_encounters o INNER JOIN temp_hiv_changes t ON o.encounter_id = t.encounter_id
+SET o.index_asc_hiv_status =
+    (SELECT COUNT(*) FROM temp_hiv_change_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND c.change_asc = 1
+       AND (c.encounter_date < t.encounter_date
+            OR (c.encounter_date = t.encounter_date AND c.encounter_id <= t.encounter_id)));
 
-UPDATE ovc_encounters o INNER JOIN temp_hiv_index_desc th ON o.encounter_id = th.encounter_id
-SET o.index_desc_hiv_status = th.index_desc_hiv;
+UPDATE ovc_encounters o INNER JOIN temp_hiv_changes t ON o.encounter_id = t.encounter_id
+SET o.index_desc_hiv_status =
+    (SELECT COUNT(*) FROM temp_hiv_change_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND c.change_desc = 1
+       AND (c.encounter_date > t.encounter_date
+            OR (c.encounter_date = t.encounter_date AND c.encounter_id >= t.encounter_id)));
 
 ######## program status indexes
-# ascending
-DROP TEMPORARY TABLE IF EXISTS temp_program_status_index_asc;
-CREATE TEMPORARY TABLE temp_program_status_index_asc
-(
-    SELECT
-            patient_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            program_date_created,
-            index_prog_status_asc
-    FROM (SELECT
-            @m:= IF(@l <> patient_program_id , @m:=1, IF(@n <> state, @m + 1, @m)) index_prog_status_asc,
-            patient_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            program_date_created,
-            @n:= state,
-            @l:= patient_program_id
-      FROM temp_ovc_program_status,
-            (SELECT @m:= 1) AS m,
-            (SELECT @n:= 0) AS n,
-            (SELECT @l:= 0) AS l
-      ORDER BY patient_id, patient_program_id ASC, program_status_start_date ASC, program_date_created ASC
-        ) index_ascending );
+# Each program's states are ordered by program_status_start_date (null first), patient_state_id. The index starts at 1
+# on the program's first state and goes up by 1 on each state that differs from the state before it.
+# Ascending counts from the first state, descending from the last.
+DROP TEMPORARY TABLE IF EXISTS temp_program_status_order;
+CREATE TEMPORARY TABLE temp_program_status_order (INDEX (patient_program_id, program_status_start_date, patient_state_id))
+SELECT patient_program_id, IFNULL(program_status_start_date, DATE('1000-01-01')) AS program_status_start_date, patient_state_id, state
+FROM temp_ovc_program_status;
 
-# descending
-DROP TEMPORARY TABLE IF EXISTS temp_program_status_index_desc;
-CREATE TEMPORARY TABLE temp_program_status_index_desc
-(
-    SELECT
-            patient_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            program_date_created,
-            index_prog_status_desc
-    FROM (SELECT
-            @m:= IF(@l <> patient_program_id , @m:=1, IF(@n <> state, @m + 1, @m)) index_prog_status_desc,
-            patient_id,
-            patient_program_id,
-            encounter_id,
-            encounter_date,
-            date_entered,
-            user_entered,
-            hiv_status,
-            state,
-            patient_state_id,
-            program_status_start_date,
-            program_status_end_date,
-            program_date_created,
-            @n:= state,
-            @l:= patient_program_id
-      FROM temp_ovc_program_status,
-            (SELECT @m:= 1) AS m,
-            (SELECT @n:= 0) AS n,
-            (SELECT @l:= 0) AS l
-      ORDER BY patient_id, patient_program_id DESC, program_status_start_date DESC, program_date_created DESC
-        ) index_descending );
+# state before (previous_asc) and after (previous_desc), null if none
+DROP TEMPORARY TABLE IF EXISTS temp_program_status_changes;
+CREATE TEMPORARY TABLE temp_program_status_changes
+SELECT t.patient_program_id, IFNULL(t.program_status_start_date, DATE('1000-01-01')) AS program_status_start_date, t.patient_state_id, t.state,
+    (SELECT c.state FROM temp_program_status_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND (c.program_status_start_date < IFNULL(t.program_status_start_date, DATE('1000-01-01'))
+            OR (c.program_status_start_date = IFNULL(t.program_status_start_date, DATE('1000-01-01')) AND c.patient_state_id < t.patient_state_id))
+     ORDER BY c.program_status_start_date DESC, c.patient_state_id DESC
+     LIMIT 1) AS previous_asc,
+    t.state AS previous_desc -- same type, set below
+FROM temp_ovc_program_status t;
+
+UPDATE temp_program_status_changes t SET t.previous_desc =
+    (SELECT c.state FROM temp_program_status_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND (c.program_status_start_date > t.program_status_start_date
+            OR (c.program_status_start_date = t.program_status_start_date AND c.patient_state_id > t.patient_state_id))
+     ORDER BY c.program_status_start_date ASC, c.patient_state_id ASC
+     LIMIT 1);
+
+CREATE INDEX temp_program_status_changes_psi ON temp_program_status_changes (patient_state_id);
+
+# change rows: no state before, or a different state (patient_state.state is never null)
+DROP TEMPORARY TABLE IF EXISTS temp_program_status_change_order;
+CREATE TEMPORARY TABLE temp_program_status_change_order (INDEX (patient_program_id, program_status_start_date, patient_state_id))
+SELECT patient_program_id, program_status_start_date, patient_state_id,
+    NOT (previous_asc <=> state) AS change_asc,
+    NOT (previous_desc <=> state) AS change_desc
+FROM temp_program_status_changes;
 
 ## adding the above indexes into the program status table
-UPDATE temp_ovc_program_status o INNER JOIN temp_program_status_index_desc tn ON o.patient_state_id = tn.patient_state_id
-SET o.index_desc_program_status = tn.index_prog_status_desc;
+UPDATE temp_ovc_program_status o INNER JOIN temp_program_status_changes t ON o.patient_state_id = t.patient_state_id
+SET o.index_asc_program_status =
+    (SELECT COUNT(*) FROM temp_program_status_change_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND c.change_asc = 1
+       AND (c.program_status_start_date < t.program_status_start_date
+            OR (c.program_status_start_date = t.program_status_start_date AND c.patient_state_id <= t.patient_state_id)));
 
-UPDATE temp_ovc_program_status o INNER JOIN temp_program_status_index_asc tn ON o.patient_state_id = tn.patient_state_id
-SET o.index_asc_program_status = tn.index_prog_status_asc;
+UPDATE temp_ovc_program_status o INNER JOIN temp_program_status_changes t ON o.patient_state_id = t.patient_state_id
+SET o.index_desc_program_status =
+    (SELECT COUNT(*) FROM temp_program_status_change_order c
+     WHERE c.patient_program_id = t.patient_program_id
+       AND c.change_desc = 1
+       AND (c.program_status_start_date > t.program_status_start_date
+            OR (c.program_status_start_date = t.program_status_start_date AND c.patient_state_id >= t.patient_state_id)));
 
 UPDATE temp_ovc_program_status o INNER JOIN temp_ovc_program_index_asc top ON o.patient_program_id = top.patient_program_id
 SET o.index_asc_enrollment = top.index_asc,

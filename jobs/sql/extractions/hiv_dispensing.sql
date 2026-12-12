@@ -88,58 +88,23 @@ set age_at_dispense_date = TIMESTAMPDIFF(YEAR, birthdate, dispense_date) ;
 
 -- The ascending/descending indexes are calculated ordering on the dispense date
 -- new temp tables are used to build them and then joined into the main temp table.
+drop temporary table if exists temp_dispensing_order;
+create temporary table temp_dispensing_order (index (patient_id, dispense_date, encounter_id))
+select patient_id, dispense_date, encounter_id from temp_HIV_dispensing;
+
 ### index ascending
-drop temporary table if exists temp_dispensing_index_asc;
-CREATE TEMPORARY TABLE temp_dispensing_index_asc
-(
-    SELECT
-            patient_id,
-            dispense_date,
-            encounter_id,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            dispense_date,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_HIV_dispensing,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, dispense_date ASC, encounter_id ASC
-        ) index_ascending );
+update temp_HIV_dispensing t set dispense_date_ascending =
+    (select count(*) from temp_dispensing_order c
+     where c.patient_id = t.patient_id
+       and (c.dispense_date < t.dispense_date
+            or (c.dispense_date = t.dispense_date and c.encounter_id < t.encounter_id))) + 1;
 
-CREATE INDEX tdia_eid ON temp_dispensing_index_asc(encounter_id);
-
-update temp_HIV_dispensing t
-inner join temp_dispensing_index_asc tdia on tdia.encounter_id = t.encounter_id
-set dispense_date_ascending = tdia.index_asc;
-
-drop temporary table if exists temp_dispensing_index_desc;
-CREATE TEMPORARY TABLE temp_dispensing_index_desc
-(
-    SELECT
-            patient_id,
-            dispense_date,
-            encounter_id,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            dispense_date,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_HIV_dispensing,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, dispense_date DESC, encounter_id DESC
-        ) index_descending );
-
-CREATE INDEX tdid_eid ON temp_dispensing_index_desc(encounter_id);
-
-update temp_HIV_dispensing t
-inner join temp_dispensing_index_desc tdid on tdid.encounter_id = t.encounter_id
-set dispense_date_descending = tdid.index_desc;
+### index descending
+update temp_HIV_dispensing t set dispense_date_descending =
+    (select count(*) from temp_dispensing_order c
+     where c.patient_id = t.patient_id
+       and (c.dispense_date > t.dispense_date
+            or (c.dispense_date = t.dispense_date and c.encounter_id > t.encounter_id))) + 1;
 
 update temp_HIV_dispensing t
 inner join temp_obs o on o.encounter_id = t.encounter_id 
@@ -176,21 +141,37 @@ set t.regimen_match = if(concept_name(o.value_coded,'en') = 'Yes',1,0);
 
 -- to calculate the art line start date, a new temp table is created to keep track of the start date of the line
 -- the results are then joined in with the main temp table
+-- rows are ordered per patient by dispense_date, encounter_id. A row starts a new line when it is the patient's first,
+-- or its line differs from the previous row's (a null line on either row counts as different).
+-- The start date is the dispense_date of the latest such row at or before the row.
+drop temporary table if exists temp_dispensing_line_order;
+create temporary table temp_dispensing_line_order (index (patient_id, dispense_date, encounter_id))
+select patient_id, dispense_date, encounter_id, current_art_treatment_line from temp_HIV_dispensing;
+
+drop temporary table if exists temp_dispensing_line_change;
+create temporary table temp_dispensing_line_change
+select t.patient_id, t.dispense_date, t.encounter_id,
+    if((select c.current_art_treatment_line from temp_dispensing_line_order c
+        where c.patient_id = t.patient_id
+          and (c.dispense_date < t.dispense_date
+               or (c.dispense_date = t.dispense_date and c.encounter_id < t.encounter_id))
+        order by c.dispense_date desc, c.encounter_id desc
+        limit 1) = t.current_art_treatment_line, 0, 1) as line_change
+from temp_HIV_dispensing t;
+
+create index temp_dispensing_line_change_pcde on temp_dispensing_line_change (patient_id, line_change, dispense_date, encounter_id);
+
 drop temporary table if exists temp_dispensing_line_start;
 CREATE TEMPORARY TABLE temp_dispensing_line_start
-SELECT
-            @ts:= IF(@u = patient_id and @tl = current_art_treatment_line ,@ts,@ts:=dispense_date) treatment_start_date,
-            dispense_date,
-            encounter_id,
-            patient_id,
-            current_art_treatment_line,
-            @u:= patient_id,
-            @tl:=current_art_treatment_line
-      FROM temp_HIV_dispensing,
-                    (SELECT @ts:= '1900-01-01') AS ts,
-                    (SELECT @u:= 0) AS u,
-                    (SELECT @tl:='1900-01-01') as tl
-            ORDER BY patient_id, dispense_date ASC, encounter_id ASC; -- add indexes?
+select t.encounter_id,
+    (select c.dispense_date from temp_dispensing_line_change c
+     where c.patient_id = t.patient_id
+       and c.line_change = 1
+       and (c.dispense_date < t.dispense_date
+            or (c.dispense_date = t.dispense_date and c.encounter_id <= t.encounter_id))
+     order by c.dispense_date desc, c.encounter_id desc
+     limit 1) as treatment_start_date
+from temp_HIV_dispensing t;
 
 create index temp_dispensing_line_start_encounter_id on temp_dispensing_line_start (encounter_id);
 

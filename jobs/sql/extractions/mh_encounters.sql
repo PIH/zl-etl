@@ -179,7 +179,7 @@ update temp_mh_patient t
 inner join person_address a on a.person_address_id =
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
-	order by preferred desc, date_created desc limit 1)
+	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
 set 	t.department = a.state_province,
 	t.commune = a.city_village,
 	t.section = a.address3,
@@ -559,7 +559,7 @@ SET hospitalize_due_to_suicide_risk =
 
 -- note that this question is the same as used elsewhere on the form, hence the hardcoding of the answers here
 update temp_mh_encounters t set psychological_intervention = 
-    (select group_concat(distinct concept_name(o.value_coded, @locale) separator ' | ') 
+    (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ') 
     from temp_obs o
     where o.voided = 0
       and o.encounter_id = t.encounter_id
@@ -646,55 +646,23 @@ SET return_date =
 
 -- The ascending/descending indexes are calculated ordering on the encounter date
 -- new temp tables are used to build them and then joined into the main temp table.
-### index ascending
-drop temporary table if exists temp_visit_index_asc;
-CREATE TEMPORARY TABLE temp_visit_index_asc
-(
-    SELECT
-            patient_id,
-            encounter_datetime,
-            encounter_id,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            encounter_datetime,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_mh_encounters,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_datetime ASC, encounter_id ASC
-        ) index_ascending );
-CREATE INDEX tvia_e ON temp_visit_index_asc(encounter_id);
-update temp_mh_encounters t
-inner join temp_visit_index_asc tvia on tvia.encounter_id = t.encounter_id
-set t.index_asc = tvia.index_asc;
+drop temporary table if exists temp_mh_encounters_order;
+create temporary table temp_mh_encounters_order (index (patient_id, encounter_datetime, encounter_id))
+select patient_id, encounter_datetime, encounter_id from temp_mh_encounters;
 
-drop temporary table if exists temp_visit_index_desc;
-CREATE TEMPORARY TABLE temp_visit_index_desc
-(
-    SELECT
-            patient_id,
-            encounter_datetime,
-            encounter_id,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            encounter_datetime,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_mh_encounters,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_datetime DESC, encounter_id DESC
-        ) index_descending );
-       
- CREATE INDEX tvid_e ON temp_visit_index_desc(encounter_id);      
-update temp_mh_encounters t
-inner join temp_visit_index_desc tvid on tvid.encounter_id = t.encounter_id
-set t.index_desc = tvid.index_desc;
+### index ascending
+update temp_mh_encounters t set t.index_asc =
+    (select count(*) from temp_mh_encounters_order c
+     where c.patient_id = t.patient_id
+       and (c.encounter_datetime < t.encounter_datetime
+            or (c.encounter_datetime = t.encounter_datetime and c.encounter_id < t.encounter_id))) + 1;
+
+### index descending
+update temp_mh_encounters t set t.index_desc =
+    (select count(*) from temp_mh_encounters_order c
+     where c.patient_id = t.patient_id
+       and (c.encounter_datetime > t.encounter_datetime
+            or (c.encounter_datetime = t.encounter_datetime and c.encounter_id > t.encounter_id))) + 1;
 
 create index temp_mh_encounters_vi on temp_mh_encounters(visit_id);
 -- Sets visit_location from the visit's location.
