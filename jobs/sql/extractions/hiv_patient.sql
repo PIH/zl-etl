@@ -795,6 +795,8 @@ status							varchar(255),
 contact_construct_obs_group_id	int(11),
 PRIMARY KEY (tps_id)
 );
+-- tps_id follows obs_id (each insert has an order by): it breaks ties between statuses at the same
+-- datetime below, so it must not depend on the order MySQL happens to return rows in.
 
 -- add Partner HIV status observations (currently captured on HIV CT Form)
 -- note that an answer of 'Partner Confirmed HIV+' is translated to 'positive' to match results from other observations below
@@ -808,6 +810,7 @@ select person_id,
 from obs o 
 where concept_id = concept_from_mapping('CIEL','1436')
 and voided = 0
+order by o.obs_id
 ;
 
 -- add contact constructs where contact = partner/spouse
@@ -816,6 +819,7 @@ select obs_group_id from obs o
 where concept_id = concept_from_mapping('PIH','13265')
 and o.value_coded = concept_from_mapping('PIH','5617')
 and voided = 0
+order by o.obs_id
 ;
 
 -- update partner contact constructs for HIV result
