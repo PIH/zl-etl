@@ -61,19 +61,21 @@ CREATE TEMPORARY TABLE temp_mch_pregnancy(
 -- pregnancy_id numbers the rows 1..n (auto increment), in the order of the insert: encounter_id, then obs_id
 INSERT INTO temp_mch_pregnancy (encounter_id, patient_id, emr_id)
 SELECT
-    encounter_id,
-    person_id,
-    ZLEMR(person_id)
+    o.encounter_id,
+    o.person_id,
+    ZLEMR(o.person_id)
+-- The latest encounters are a join, not "encounter_id IN (...)": MySQL 8 runs that IN as a dependent
+-- subquery, grouping all the MCH encounters again for each obs row (minutes on Hinche instead of seconds).
 FROM obs o
-WHERE o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of HUM visit')
-  AND o.voided = 0
-  AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT')
-  AND o.encounter_id IN (
-    SELECT MAX(encounter_id)
+INNER JOIN (
+    SELECT MAX(encounter_id) AS encounter_id
     FROM encounter
     WHERE encounter_type = @mch_encounter AND voided = 0
     GROUP BY patient_id
-)
+) latest ON latest.encounter_id = o.encounter_id
+WHERE o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of HUM visit')
+  AND o.voided = 0
+  AND o.value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT')
 ORDER BY o.encounter_id, o.obs_id;
 
 CREATE INDEX temp_mch_pregnancy_eid ON temp_mch_pregnancy(encounter_id);
