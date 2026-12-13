@@ -531,13 +531,19 @@ last_weight_date DATE
 CREATE INDEX temp_hiv_vitals_weight_patient_id ON temp_hiv_vitals_weight (person_id);
 CREATE INDEX temp_hiv_vitals_weight_encounter_id ON temp_hiv_vitals_weight (encounter_id);
 
-INSERT INTO temp_hiv_vitals_weight (person_id, encounter_id)
-SELECT person_id, MAX(encounter_id) FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'WEIGHT (KG)') GROUP BY person_id;  	
-
--- OBS_VALUE_NUMERIC's own query, with the concept looked up once rather than in each call
+-- One pass over obs for every weight obs; the latest encounter per patient and its value come from that copy.
+-- A per-row lookup into obs itself is far slower on MySQL 8.4.
 SET @weight_kg = CONCEPT_FROM_MAPPING('PIH', 'WEIGHT (KG)');
-UPDATE temp_hiv_vitals_weight t SET last_weight = (SELECT o.value_numeric FROM obs o WHERE o.voided = 0
-    AND o.encounter_id = t.encounter_id AND o.concept_id = @weight_kg ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+DROP TEMPORARY TABLE IF EXISTS temp_weight_obs;
+CREATE TEMPORARY TABLE temp_weight_obs
+SELECT person_id, encounter_id, obs_id, date_created, value_numeric FROM obs WHERE voided = 0 AND concept_id = @weight_kg;
+CREATE INDEX temp_weight_obs_ei ON temp_weight_obs (encounter_id, date_created, obs_id);
+
+INSERT INTO temp_hiv_vitals_weight (person_id, encounter_id)
+SELECT person_id, MAX(encounter_id) FROM temp_weight_obs GROUP BY person_id;
+
+UPDATE temp_hiv_vitals_weight t SET last_weight = (SELECT o.value_numeric FROM temp_weight_obs o
+    WHERE o.encounter_id = t.encounter_id ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 UPDATE temp_hiv_vitals_weight t INNER JOIN encounter e ON e.encounter_id = t.encounter_id AND e.voided = 0
 SET t.last_weight_date = DATE(e.encounter_datetime);
 
@@ -552,12 +558,18 @@ last_height_date DATE
 CREATE INDEX temp_hiv_vitals_height_patient_id ON temp_hiv_vitals_height (person_id);
 CREATE INDEX temp_hiv_vitals_height_encounter_id ON temp_hiv_vitals_height (encounter_id);
 
-INSERT INTO temp_hiv_vitals_height (person_id, encounter_id)
-SELECT person_id, MAX(encounter_id) FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'HEIGHT (CM)') GROUP BY person_id;  	
-
+-- As for weight above
 SET @height_cm = CONCEPT_FROM_MAPPING('PIH', 'HEIGHT (CM)');
-UPDATE temp_hiv_vitals_height t SET last_height = (SELECT o.value_numeric FROM obs o WHERE o.voided = 0
-    AND o.encounter_id = t.encounter_id AND o.concept_id = @height_cm ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+DROP TEMPORARY TABLE IF EXISTS temp_height_obs;
+CREATE TEMPORARY TABLE temp_height_obs
+SELECT person_id, encounter_id, obs_id, date_created, value_numeric FROM obs WHERE voided = 0 AND concept_id = @height_cm;
+CREATE INDEX temp_height_obs_ei ON temp_height_obs (encounter_id, date_created, obs_id);
+
+INSERT INTO temp_hiv_vitals_height (person_id, encounter_id)
+SELECT person_id, MAX(encounter_id) FROM temp_height_obs GROUP BY person_id;
+
+UPDATE temp_hiv_vitals_height t SET last_height = (SELECT o.value_numeric FROM temp_height_obs o
+    WHERE o.encounter_id = t.encounter_id ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 UPDATE temp_hiv_vitals_height t INNER JOIN encounter e ON e.encounter_id = t.encounter_id AND e.voided = 0
 SET t.last_height_date = DATE(e.encounter_datetime);
 
