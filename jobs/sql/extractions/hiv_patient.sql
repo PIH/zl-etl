@@ -867,15 +867,23 @@ update temp_patient set  biometrics_collected = 0, biometrics_collector = null w
 
 -- the latest program enrollment ended by a transfer (by date_enrolled, then patient_program_id)
 -- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
-update temp_patient t
-inner join patient_program latest_transfer_program
-on latest_transfer_program.patient_program_id =
+-- Found per patient first: a subquery in the join condition itself is run for every pair of rows.
+drop temporary table if exists temp_latest_transfer_program;
+create temporary table temp_latest_transfer_program (patient_id int, patient_program_id int, index (patient_id));
+insert into temp_latest_transfer_program (patient_id, patient_program_id)
+select t.patient_id,
     (select p.patient_program_id
     from patient_program p
     where p.patient_id = t.patient_id
       and p.outcome_concept_id = @transfer_to_zl
       and p.voided = 0
     order by p.date_enrolled desc, p.patient_program_id desc limit 1)
+from temp_patient t;
+
+update temp_patient t
+inner join temp_latest_transfer_program x on x.patient_id = t.patient_id
+inner join patient_program latest_transfer_program
+on latest_transfer_program.patient_program_id = x.patient_program_id
 SET
     t.transfer_from_location = location_name(latest_transfer_program.location_id),
     t.transfer_from_date = latest_transfer_program.date_completed;
