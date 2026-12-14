@@ -57,6 +57,9 @@ create temporary table temp_mch_diagnoses
 	threatened_abortion bit
 );
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @diagnosis = concept_from_mapping('PIH','DIAGNOSIS');
+SET @diagnosis_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
 insert into temp_mch_diagnoses (
 patient_id,
 encounter_id,
@@ -86,7 +89,7 @@ if(o.value_coded is null, 0,1),
 if(TIMESTAMPDIFF(MINUTE, obs_datetime, date_created) > 30, @yes, @non)
 from obs o
 where 
-concept_id in (concept_from_mapping('PIH','DIAGNOSIS'), concept_from_mapping('PIH','Diagnosis or problem, non-coded'))
+concept_id IN (@diagnosis, @diagnosis_non_coded)
 and obs_group_id in (select obs_id from obs o1 where voided = 0 and concept_id = concept_from_mapping('PIH','Visit Diagnoses'))
 and encounter_id in (select encounter_id from encounter e where voided = 0 and encounter_type in (@mch_encounter, @obgyn_encounter));
 

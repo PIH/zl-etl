@@ -54,8 +54,11 @@ UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encoun
     SET tbs.test_result_text = CONCEPT_NAME(o.value_coded, 'en');
 
 # test result date
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @date_of_lab_test = CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST');
+SET @date_of_test_results = CONCEPT_FROM_MAPPING('PIH', 'Date of test results');
 UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
-    AND concept_id IN (CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST'), CONCEPT_FROM_MAPPING('PIH', 'Date of test results'))
+    AND concept_id IN (@date_of_lab_test, @date_of_test_results)
     AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT'))
     SET tbs.test_result_date = DATE(o.value_datetime);
 
@@ -99,7 +102,7 @@ UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.enco
 
 # test result date
 UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
-    AND concept_id IN (CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST'), CONCEPT_FROM_MAPPING('PIH', 'Date of test results'))
+    AND concept_id IN (@date_of_lab_test, @date_of_test_results)
     AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT'))
     SET tbs.test_result_date = DATE(o.value_datetime);
 
@@ -147,7 +150,7 @@ UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.enc
 
 # test result date
 UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
-    AND concept_id IN (CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST'), CONCEPT_FROM_MAPPING('PIH', 'Date of test results'))
+    AND concept_id IN (@date_of_lab_test, @date_of_test_results)
     AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202'))
     SET tbs.test_result_date = DATE(o.value_datetime);
 
@@ -195,7 +198,7 @@ UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encount
 
 # test result date
 UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
-    AND concept_id IN (CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST'), CONCEPT_FROM_MAPPING('PIH', 'Date of test results'))
+    AND concept_id IN (@date_of_lab_test, @date_of_test_results)
     AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST'))
     SET tbs.test_result_date = DATE(o.value_datetime);
 

@@ -75,6 +75,11 @@ CREATE TEMPORARY TABLE temp_covid_lab_results_app_encounter
     value_coded			INT,
     obs_id				INT
 );
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @covid_165853 = CONCEPT_FROM_MAPPING("CIEL", "165853");
+SET @covid_165852 = CONCEPT_FROM_MAPPING("CIEL", "165852");
+SET @covid_165840 = CONCEPT_FROM_MAPPING("CIEL", "165840");
+SET @covid_165865 = CONCEPT_FROM_MAPPING("CIEL", "165865");
 INSERT INTO temp_covid_lab_results_app_encounter(
     encounter_id,
     encounter_type_id,
@@ -99,7 +104,7 @@ SELECT
     value_coded,
     obs_id
 FROM encounter e INNER JOIN obs o ON e.encounter_id = o.encounter_id AND e.patient_id = o.person_id AND o.voided = 0 AND e.voided = 0 WHERE encounter_type = ENCOUNTER_TYPE('Laboratory Results')
-                                                                                                                                        AND concept_id IN (CONCEPT_FROM_MAPPING("CIEL", "165853"), CONCEPT_FROM_MAPPING("CIEL", "165852"), CONCEPT_FROM_MAPPING("CIEL", "165840"), CONCEPT_FROM_MAPPING("CIEL", "165865"));
+                                                                                                                                        AND concept_id IN (@covid_165853, @covid_165852, @covid_165840, @covid_165865);
 
 CREATE TEMPORARY TABLE temp_final_covid_lab_encounters AS
 SELECT * FROM temp_covid_lab_encounters

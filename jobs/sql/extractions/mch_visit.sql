@@ -528,14 +528,17 @@ UPDATE temp_obgyn_visit e
 SET 
     gyno_exam = 1;
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @wh_exam_1439 = CONCEPT_FROM_MAPPING('CIEL', '1439');
+SET @wh_exam_160090 = CONCEPT_FROM_MAPPING('CIEL', '160090');
+SET @wh_exam_163749 = CONCEPT_FROM_MAPPING('CIEL', '163749');
+SET @wh_exam_1440 = CONCEPT_FROM_MAPPING('CIEL', '1440');
+SET @wh_exam_163750 = CONCEPT_FROM_MAPPING('CIEL', '163750');
+SET @wh_exam_160968 = CONCEPT_FROM_MAPPING('CIEL', '160968');
 UPDATE temp_obgyn_visit e
         JOIN
     temp_obs o ON e.encounter_id = o.encounter_id
-        AND o.concept_id IN (CONCEPT_FROM_MAPPING('CIEL', '1439') , CONCEPT_FROM_MAPPING('CIEL', '160090'),
-        CONCEPT_FROM_MAPPING('CIEL', '163749'),
-        CONCEPT_FROM_MAPPING('CIEL', '1440'),
-        CONCEPT_FROM_MAPPING('CIEL', '163750'),
-        CONCEPT_FROM_MAPPING('CIEL', '160968'))
+        AND o.concept_id IN (@wh_exam_1439, @wh_exam_160090, @wh_exam_163749, @wh_exam_1440, @wh_exam_163750, @wh_exam_160968)
         AND o.concept_id IS NOT NULL
         AND o.voided = 0 
 SET 
