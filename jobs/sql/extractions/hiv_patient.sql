@@ -215,14 +215,21 @@ CREATE INDEX temp_key_popn_encounter_encounter_id ON temp_key_popn_encounter (en
 CREATE INDEX temp_key_popn_encounter_concept_id ON temp_key_popn_encounter (concept_id);
 CREATE INDEX temp_key_popn_encounter_value_coded ON temp_key_popn_encounter (value_coded);
 
+-- The concepts are variables, not function calls in the IN list: MySQL 8.4 then reads just these obs by concept,
+-- as 5.6 does, instead of every HIV Intake encounter's obs.
+SET @key_popn_msm = CONCEPT_FROM_MAPPING("CIEL", "160578");
+SET @key_popn_sw = CONCEPT_FROM_MAPPING("CIEL", "160579");
+SET @key_popn_pris = CONCEPT_FROM_MAPPING("CIEL", "156761");
+SET @key_popn_trans = CONCEPT_FROM_MAPPING("PIH", "11561");
+SET @key_popn_iv = CONCEPT_FROM_MAPPING("CIEL", "105");
 INSERT INTO  temp_key_popn_encounter (patient_id, encounter_id, encounter_date, concept_id, value_coded)
 SELECT patient_id, e.encounter_id, DATE(encounter_datetime), concept_id, value_coded
 FROM encounter e
 INNER JOIN obs o
 	ON e.voided = 0
 	AND o.voided = 0
-	AND encounter_type = ENCOUNTER_TYPE('HIV Intake')
-    AND o.concept_id IN (CONCEPT_FROM_MAPPING("CIEL", "160578"), CONCEPT_FROM_MAPPING("CIEL","160579"), CONCEPT_FROM_MAPPING("CIEL","156761"), CONCEPT_FROM_MAPPING("PIH","11561"), CONCEPT_FROM_MAPPING("CIEL","105"))
+	AND encounter_type = @hiv_initial_encounter_type
+    AND o.concept_id IN (@key_popn_msm, @key_popn_sw, @key_popn_pris, @key_popn_trans, @key_popn_iv)
 	AND e.encounter_id = o.encounter_id;
 
 ## create a staging table to hold the maximum encounter_dates per patient
