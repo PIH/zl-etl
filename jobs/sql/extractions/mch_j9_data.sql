@@ -121,7 +121,7 @@ select pp.patient_id, pp.patient_program_id, pp.date_enrolled, pp.date_completed
           where ps.patient_program_id = pp.patient_program_id
             and (ps.end_date is null or ps.end_date = pp2.date_completed)
             and ps.voided = 0
-          order by ps.start_date desc limit 1),
+          order by ps.start_date desc, ps.patient_state_id desc limit 1),
          @locale)
 from patient_program pp
 where pp.program_id = @mchProgram
@@ -168,7 +168,7 @@ select p.patient_id,
          inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
          where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
            and i.voided = 0 and i.patient_id = p.patient_id
-         order by i.preferred desc, i.date_created desc limit 1),
+         order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1),
        TIMESTAMPDIFF(YEAR, pe.birthdate, @now),
        a.state_province,
        a.city_village,
@@ -180,7 +180,7 @@ select p.patient_id,
            inner join encounter e on e.encounter_id = o.encounter_id
                   and e.encounter_type = @reg_enc_id and e.voided = 0
            where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @ms_id
-           order by o.obs_datetime desc limit 1),
+           order by o.obs_datetime desc, o.obs_id desc limit 1),
          @locale),
        -- BUG kept from the original so outputs match: religion was always NULL
        -- (its update targeted temp_j9 instead of temp_j9_patients).
@@ -191,7 +191,7 @@ left join person pe on pe.person_id = p.patient_id
 left join person_address a on a.person_address_id =
       (select a2.person_address_id from person_address a2
        where a2.voided = 0 and a2.person_id = p.patient_id
-       order by a2.preferred desc, a2.date_created desc limit 1);
+       order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1);
 
 update temp_j9 t
 inner join temp_j9_patients p on p.patient_id = t.patient_id
@@ -229,32 +229,32 @@ update temp_j9 t set mothers_group =
   (select o.value_text from temp_obs o
    where o.person_id = t.patient_id and o.concept_id = @mothers_group_id
      and o.obs_datetime >= t.date_enrolled and o.obs_datetime <= ifnull(t.date_completed, @now)
-   order by o.obs_datetime desc limit 1);
+   order by o.obs_datetime desc, o.obs_id desc limit 1);
 
 update temp_j9 t set number_living_children =
   (select o.value_numeric from temp_obs o
    where o.person_id = t.patient_id and o.concept_id = @living_children_id
      and o.obs_datetime >= t.date_enrolled and o.obs_datetime <= ifnull(t.date_completed, @now)
-   order by o.obs_datetime desc limit 1);
+   order by o.obs_datetime desc, o.obs_id desc limit 1);
 
 -- value_coded_name_from_temp() uses the session @locale, so this does too
 update temp_j9 t set traditional_healer = concept_name(
   (select o.value_coded from temp_obs o
    where o.person_id = t.patient_id and o.concept_id = @trad_healer_id
      and o.obs_datetime >= t.date_enrolled and o.obs_datetime <= ifnull(t.date_completed, @now)
-   order by o.obs_datetime desc limit 1), @locale);
+   order by o.obs_datetime desc, o.obs_id desc limit 1), @locale);
 
 update temp_j9 t set prenatal_teas = concept_name(
   (select o.value_coded from temp_obs o
    where o.person_id = t.patient_id and o.concept_id = @prenatal_teas_id
      and o.obs_datetime >= t.date_enrolled and o.obs_datetime <= ifnull(t.date_completed, @now)
-   order by o.obs_datetime desc limit 1), @locale);
+   order by o.obs_datetime desc, o.obs_id desc limit 1), @locale);
 
 update temp_j9 t set expected_delivery_date =
   (select o.value_datetime from temp_obs o
    where o.person_id = t.patient_id and o.concept_id = @edd_id
      and o.obs_datetime >= t.date_enrolled and o.obs_datetime <= ifnull(t.date_completed, @now)
-   order by o.obs_datetime desc limit 1);
+   order by o.obs_datetime desc, o.obs_id desc limit 1);
 
 -- highest birth number from prior births (on or before the end of the enrollment)
 drop temporary table if exists temp_j9_birth;
@@ -279,7 +279,7 @@ update temp_j9 t set t.highest_birth_number_obs_group =
    where o2.concept_id = @del_order_id
      and o2.value_numeric = t.highest_birth_number
      and o2.person_id = t.patient_id
-   order by o2.obs_datetime desc limit 1);
+   order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 -- prior birth delivery type (unchanged)
 update temp_j9 t
@@ -295,7 +295,7 @@ create temporary table temp_j9_neonatal
  status_list  text);
 insert into temp_j9_neonatal
 select o.obs_group_id,
-       group_concat(distinct concept_name(o.value_coded, @locale) separator ' | ')
+       group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
 from temp_obs o
 where o.concept_id = @neonatal_status_id
   and o.obs_group_id is not null
@@ -380,10 +380,16 @@ select k.mch_program_id,
        sum(o.concept_id = @type_opd_visit and o.value_coded = @pnc_visit),
        sum(o.concept_id = @type_opd_visit and o.value_coded = @fp_visit),
        group_concat(distinct case when o.concept_id = @referral_type_id
+                                  then concept_name(o.value_coded, @locale) end
+                                  order by case when o.concept_id = @referral_type_id
                                   then concept_name(o.value_coded, @locale) end separator ' | '),
        group_concat(distinct case when o.concept_id = @referral_type_id and o.value_coded = @other_id
+                                  then o.comments end
+                                  order by case when o.concept_id = @referral_type_id and o.value_coded = @other_id
                                   then o.comments end separator ' | '),
        group_concat(distinct case when o.concept_id = @referred_from_facility_id
+                                  then location_name(o.value_text) end
+                                  order by case when o.concept_id = @referred_from_facility_id
                                   then location_name(o.value_text) end separator ' | ')
 from temp_j9_keys k
 inner join temp_obs o on o.person_id = k.patient_id

@@ -5,21 +5,37 @@
 # The purpose of this job is to ensure views, functions, and other database objects exist on the source system
 # to facilitate queries.
 
-# Note: Each file executed here is added during the build process, as they are copied from the report config
-# You can see the setup of this in the pom.xml file.
+# create_functions.sql, create_stored_procedures.sql, create_views.sql and global_metadata.sql in jobs/sql/utils
+# are copies of the files of the same names in pihemr (configuration/backend_configuration/pih/liquibase/sql), and
+# are kept identical to them in every ETL project. Change them in pihemr first, then copy them here. A function
+# only one project needs goes in a file of its own, listed after them.
+# Order: functions before views (the locations view calls location_tag_ancestor), and views before
+# global_metadata (it reads report_mapping), as in pihemr's liquibase.xml.
 
 type: "job-pipeline"
 description: "Create source views and functions for ${siteName}"
 configuration:
   jobs:
     - type: "sql-execution"
-      description: "Create functions, source views, and metadata for ${siteName}"
+      description: "Create functions and procedures for ${siteName}"
       configuration:
         datasource: "openmrs-${siteName}.yml"
         delimiter: "#"
         scripts:
           - "sql/utils/create_functions.sql"
-          - "sql/utils/create_views.sql"
           - "sql/utils/create_stored_procedures.sql"
+    - type: "sql-execution"
+      description: "Create source views for ${siteName}"
+      configuration:
+        datasource: "openmrs-${siteName}.yml"
+        delimiter: ";"
+        scripts:
+          - "sql/utils/create_views.sql"
+    - type: "sql-execution"
+      description: "Create metadata and source indexes for ${siteName}"
+      configuration:
+        datasource: "openmrs-${siteName}.yml"
+        delimiter: "#"
+        scripts:
           - "sql/utils/global_metadata.sql"
           - "sql/utils/create-indexes-if-needed.sql"

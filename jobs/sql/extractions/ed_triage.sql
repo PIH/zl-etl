@@ -68,6 +68,9 @@ select e.patient_id, e.encounter_id, e.visit_id, e.location_id, e.encounter_date
 from encounter e
 where e.encounter_type = @EDTriageEnc and e.voided = 0
 ;
+-- Why: about 35 UPDATEs below join obs to this table by encounter_id. Without this index, MySQL 8.4 reads the
+-- obs first and scans this whole table for each one (lacolline: one UPDATE 0.5 s on 5.6, 30 s on 8.4).
+create index temp_ED_Triage_ei on temp_ED_Triage(encounter_id);
 
 -- patient level info
 DROP TEMPORARY TABLE IF EXISTS temp_ed_patient;
@@ -308,7 +311,7 @@ set t.Wait_Minutes = round(o.value_numeric/60,0);
 set @emergency_treatment = concept_from_mapping('PIH','Emergency treatment');
 update temp_ED_Triage t
 inner join 
-  (select o.encounter_id, group_concat(concept_name(o.value_coded,@locale) separator ',') "treatments"
+  (select o.encounter_id, group_concat(concept_name(o.value_coded,@locale) order by o.obs_id separator ',') "treatments"
    from obs o
    where o.voided =0
    and o.concept_id =@emergency_treatment

@@ -111,7 +111,7 @@ update temp_mch_birth set Type_of_delivery = obs_from_group_id_value_coded_list_
 set @type_of_delivery = concept_from_mapping('PIH','11663');
 update temp_mch_birth t
 inner join 
-  (select o.encounter_id, group_concat(concept_name(o.value_coded,@locale) separator '|') "type_of_delivery"
+  (select o.encounter_id, group_concat(concept_name(o.value_coded,@locale) order by o.obs_id separator '|') "type_of_delivery"
    from temp_obs o
    where o.voided =0
    and o.concept_id =@type_of_delivery

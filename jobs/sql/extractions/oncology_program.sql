@@ -43,6 +43,11 @@ AND pp.voided = 0
 ;
 
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @status_11582 = concept_from_mapping('PIH','11582');
+SET @status_11583 = concept_from_mapping('PIH','11583');
+SET @status_1345 = concept_from_mapping('PIH','1345');
+SET @status_2224 = concept_from_mapping('PIH','2224');
 INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_date,status_end_date,status_type,status)
 SELECT 
 pp.patient_id,
@@ -58,9 +63,11 @@ LEFT OUTER JOIN program_workflow_state pws ON pws.program_workflow_state_id =ps.
 WHERE pp.program_id = @prog_id
 AND pp.voided = 0
 AND ps.voided = 0
-AND pws.concept_id IN (concept_from_mapping('PIH','11582'),concept_from_mapping('PIH','11583'),concept_from_mapping('PIH','1345'),concept_from_mapping('PIH','2224') );
+AND pws.concept_id IN (@status_11582, @status_11583, @status_1345, @status_2224);
 
 
+SET @treatment_10364 = concept_from_mapping('PIH','10364');
+SET @treatment_10359 = concept_from_mapping('PIH','10359');
 INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_date,status_end_date,status_type,status)
 SELECT 
 pp.patient_id,
@@ -76,7 +83,7 @@ LEFT OUTER JOIN program_workflow_state pws ON pws.program_workflow_state_id =ps.
 WHERE pp.program_id = @prog_id
 AND pp.voided = 0
 AND ps.voided = 0
-AND pws.concept_id IN (concept_from_mapping('PIH','10364'),concept_from_mapping('PIH','10359'));
+AND pws.concept_id IN (@treatment_10364, @treatment_10359);
 
 SELECT 
 DISTINCT 

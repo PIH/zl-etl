@@ -154,7 +154,7 @@ UPDATE temp_obgyn_visit t
 SET 
     previous_history = (SELECT 
             GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')
-                    SEPARATOR ' | ')
+                    ORDER BY o.obs_id SEPARATOR ' | ')
         FROM
             temp_obs o
         WHERE
@@ -268,7 +268,7 @@ SET
 */           
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
-	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
+	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
 	WHERE o.concept_id = CONCEPT_FROM_MAPPING('PIH','Type of referring service')
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
@@ -528,14 +528,17 @@ UPDATE temp_obgyn_visit e
 SET 
     gyno_exam = 1;
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @wh_exam_1439 = CONCEPT_FROM_MAPPING('CIEL', '1439');
+SET @wh_exam_160090 = CONCEPT_FROM_MAPPING('CIEL', '160090');
+SET @wh_exam_163749 = CONCEPT_FROM_MAPPING('CIEL', '163749');
+SET @wh_exam_1440 = CONCEPT_FROM_MAPPING('CIEL', '1440');
+SET @wh_exam_163750 = CONCEPT_FROM_MAPPING('CIEL', '163750');
+SET @wh_exam_160968 = CONCEPT_FROM_MAPPING('CIEL', '160968');
 UPDATE temp_obgyn_visit e
         JOIN
     temp_obs o ON e.encounter_id = o.encounter_id
-        AND o.concept_id IN (CONCEPT_FROM_MAPPING('CIEL', '1439') , CONCEPT_FROM_MAPPING('CIEL', '160090'),
-        CONCEPT_FROM_MAPPING('CIEL', '163749'),
-        CONCEPT_FROM_MAPPING('CIEL', '1440'),
-        CONCEPT_FROM_MAPPING('CIEL', '163750'),
-        CONCEPT_FROM_MAPPING('CIEL', '160968'))
+        AND o.concept_id IN (@wh_exam_1439, @wh_exam_160090, @wh_exam_163749, @wh_exam_1440, @wh_exam_163750, @wh_exam_160968)
         AND o.concept_id IS NOT NULL
         AND o.voided = 0 
 SET 
@@ -576,7 +579,7 @@ UPDATE temp_obgyn_visit t
 SET 
     risk_factors = (SELECT 
             GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')
-                    SEPARATOR ' | ')
+                    ORDER BY o.obs_id SEPARATOR ' | ')
         FROM
             temp_obs o
         WHERE
@@ -682,7 +685,7 @@ SET t.hiv_test_date = o.value_datetime
 -- UPDATE temp_obgyn_visit SET hiv_test_result = obs_value_coded_list(encounter_id, 'CIEL', '159427', 'en');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
-	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
+	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
 	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '159427')
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
@@ -691,7 +694,7 @@ SET t.hiv_test_result = i.ret;
 -- UPDATE temp_obgyn_visit SET received_post_test_counseling = obs_value_coded_list(encounter_id, 'CIEL', '159382', 'en');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
-	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
+	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
 	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '159382')
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
@@ -707,7 +710,7 @@ UPDATE temp_obgyn_visit te
 SET 
     medication_order = (SELECT 
             (GROUP_CONCAT(CONCEPT_NAME(concept_id, 'en')
-                    SEPARATOR ' | '))
+                    ORDER BY o.order_id SEPARATOR ' | '))
         FROM
             orders o
         WHERE
@@ -764,6 +767,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -771,9 +775,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_primary_diagnosis_stage_encounter_id ON temp_primary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_primary_diagnosis_stage_value_coded ON temp_primary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_primary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_primary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -783,13 +787,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis;
 CREATE TEMPORARY TABLE temp_primary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.primary_diagnosis SEPARATOR ' | ') primary_diagnosis
+encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') primary_diagnosis
                     FROM
                         temp_primary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
@@ -825,6 +829,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -832,9 +837,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_secondary_diagnosis_stage_encounter_id ON temp_secondary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_secondary_diagnosis_stage_value_coded ON temp_secondary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_secondary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_secondary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -844,13 +849,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.secondary_diagnosis SEPARATOR ' | ') secondary_diagnosis
+encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') secondary_diagnosis
                     FROM
                         temp_secondary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
@@ -872,7 +877,7 @@ SET
 --    procedures = OBS_VALUE_CODED_LIST(te.encounter_id, 'CIEL', '1651', 'en');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
-	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
+	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
 	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '1651')
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
@@ -891,7 +896,7 @@ SET t.procedures_other = o.value_text
 --     family_planning_use = OBS_VALUE_CODED_LIST(te.encounter_id, 'CIEL', '965', 'en');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
-	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
+	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
 	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '965')
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
@@ -996,7 +1001,7 @@ where ca.concept_id = @sti_set;
 create index sti_dxs_ci on sti_dxs(answer_concept);
 
 update temp_obgyn_visit t
-INNER JOIN (select encounter_id, group_concat(concept_name(value_coded, @locale)  SEPARATOR ' | ') 'stis' 
+INNER JOIN (select encounter_id, group_concat(concept_name(value_coded, @locale) ORDER BY o.obs_id SEPARATOR ' | ') 'stis' 
 	from temp_obs o 
 	inner join sti_dxs s on s.answer_concept = o.value_coded
 	where o.concept_id = @diagnosis

@@ -68,7 +68,7 @@ SET town=(
 	SELECT IFNULL(city_village,'')
 	FROM person_address pa WHERE pa.person_id=tgt.patient_id
 	and pa.voided = 0 
-	order by preferred desc, date_created desc limit 1
+	order by preferred desc, date_created desc, pa.person_address_id desc limit 1
 );
 
 UPDATE all_mh_patients tgt

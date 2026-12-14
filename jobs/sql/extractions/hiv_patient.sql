@@ -101,7 +101,7 @@ set zl_emr_id = zlemr(t.patient_id);
 -- HIV EMR V1
 UPDATE temp_patient t
 INNER JOIN
-   (SELECT patient_id, GROUP_CONCAT(identifier) 'ids'
+   (SELECT patient_id, GROUP_CONCAT(identifier ORDER BY pid.patient_identifier_id) 'ids'
     FROM patient_identifier pid
     WHERE pid.voided = 0
     AND pid.identifier_type = @hiv_id
@@ -112,7 +112,7 @@ SET t.hivemr_v1_id = ids.ids;
 -- DOSSIER ID
 UPDATE temp_patient t
 INNER JOIN
-   (SELECT patient_id, GROUP_CONCAT(identifier) 'ids'
+   (SELECT patient_id, GROUP_CONCAT(identifier ORDER BY pid.patient_identifier_id) 'ids'
     FROM patient_identifier pid
     WHERE pid.voided = 0
     AND pid.identifier_type = @dossier
@@ -156,14 +156,19 @@ UPDATE temp_patient t JOIN obs o ON t.patient_id = o.person_id AND o.voided = 0 
 SET birthplace_province = o.value_text;
 
 select encounter_type_id into @regEncId from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6';
-update temp_patient t 
-set patient_registration_date =
-	(select min(date(encounter_datetime)) from encounter e where e.patient_id = t.patient_id and e.voided = 0 and e.encounter_type = @regEncId limit 1);
-
-
-update temp_patient t 
-set user_entered =
-	(select person_name_of_user(e.creator) from encounter e where e.patient_id = t.patient_id and e.voided = 0 and e.encounter_type = @regEncId limit 1);
+-- registration date: the earliest registration encounter's date; user entered: who created the patient's first
+-- registration encounter (lowest encounter_id). One grouped pass over the registration encounters, not a lookup per
+-- patient (8.4 ran the per-patient subqueries about twice as slowly as 5.6).
+update temp_patient t
+inner join (
+    select patient_id, min(encounter_datetime) as first_datetime, min(encounter_id) as first_encounter_id
+    from encounter
+    where voided = 0 and encounter_type = @regEncId
+    group by patient_id
+) r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.first_encounter_id
+set t.patient_registration_date = date(r.first_datetime),
+    t.user_entered = person_name_of_user(e.creator);
 
 
 set @civil_status = CONCEPT_FROM_MAPPING('PIH','CIVIL STATUS');
@@ -210,14 +215,21 @@ CREATE INDEX temp_key_popn_encounter_encounter_id ON temp_key_popn_encounter (en
 CREATE INDEX temp_key_popn_encounter_concept_id ON temp_key_popn_encounter (concept_id);
 CREATE INDEX temp_key_popn_encounter_value_coded ON temp_key_popn_encounter (value_coded);
 
+-- The concepts are variables, not function calls in the IN list: MySQL 8.4 then reads just these obs by concept,
+-- as 5.6 does, instead of every HIV Intake encounter's obs.
+SET @key_popn_msm = CONCEPT_FROM_MAPPING("CIEL", "160578");
+SET @key_popn_sw = CONCEPT_FROM_MAPPING("CIEL", "160579");
+SET @key_popn_pris = CONCEPT_FROM_MAPPING("CIEL", "156761");
+SET @key_popn_trans = CONCEPT_FROM_MAPPING("PIH", "11561");
+SET @key_popn_iv = CONCEPT_FROM_MAPPING("CIEL", "105");
 INSERT INTO  temp_key_popn_encounter (patient_id, encounter_id, encounter_date, concept_id, value_coded)
 SELECT patient_id, e.encounter_id, DATE(encounter_datetime), concept_id, value_coded
 FROM encounter e
 INNER JOIN obs o
 	ON e.voided = 0
 	AND o.voided = 0
-	AND encounter_type = ENCOUNTER_TYPE('HIV Intake')
-    AND o.concept_id IN (CONCEPT_FROM_MAPPING("CIEL", "160578"), CONCEPT_FROM_MAPPING("CIEL","160579"), CONCEPT_FROM_MAPPING("CIEL","156761"), CONCEPT_FROM_MAPPING("PIH","11561"), CONCEPT_FROM_MAPPING("CIEL","105"))
+	AND encounter_type = @hiv_initial_encounter_type
+    AND o.concept_id IN (@key_popn_msm, @key_popn_sw, @key_popn_pris, @key_popn_trans, @key_popn_iv)
 	AND e.encounter_id = o.encounter_id;
 
 ## create a staging table to hold the maximum encounter_dates per patient
@@ -459,8 +471,8 @@ CREATE INDEX temp_socio_hiv_intake_patient_id ON temp_socio_hiv_intake (patient_
 CREATE INDEX temp_socio_hiv_intake_encounter_id ON temp_socio_hiv_intake (encounter_id);
 
 INSERT INTO temp_socio_hiv_intake (patient_id, encounter_id)
-SELECT patient_id, MAX(encounter_id) FROM encounter WHERE encounter_id IN (SELECT encounter_id FROM encounter WHERE voided = 0 AND encounter_type 
-= @hiv_initial_encounter_type) AND voided = 0 GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_id) FROM encounter WHERE voided = 0 AND encounter_type = @hiv_initial_encounter_type
+GROUP BY patient_id;
 
 UPDATE temp_socio_economics t SET emr_id = PATIENT_IDENTIFIER(patient_id, METADATA_UUID('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
 
@@ -526,11 +538,21 @@ last_weight_date DATE
 CREATE INDEX temp_hiv_vitals_weight_patient_id ON temp_hiv_vitals_weight (person_id);
 CREATE INDEX temp_hiv_vitals_weight_encounter_id ON temp_hiv_vitals_weight (encounter_id);
 
-INSERT INTO temp_hiv_vitals_weight (person_id, encounter_id)
-SELECT person_id, MAX(encounter_id) FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'WEIGHT (KG)') GROUP BY person_id;  	
+-- One pass over obs for every weight obs; the latest encounter per patient and its value come from that copy.
+-- A per-row lookup into obs itself is far slower on MySQL 8.4.
+SET @weight_kg = CONCEPT_FROM_MAPPING('PIH', 'WEIGHT (KG)');
+DROP TEMPORARY TABLE IF EXISTS temp_weight_obs;
+CREATE TEMPORARY TABLE temp_weight_obs
+SELECT person_id, encounter_id, obs_id, date_created, value_numeric FROM obs WHERE voided = 0 AND concept_id = @weight_kg;
+CREATE INDEX temp_weight_obs_ei ON temp_weight_obs (encounter_id, date_created, obs_id);
 
-UPDATE temp_hiv_vitals_weight t SET last_weight = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'WEIGHT (KG)');
-UPDATE temp_hiv_vitals_weight t SET last_weight_date = (SELECT DATE(encounter_datetime) FROM encounter e WHERE voided = 0 AND t.encounter_id = e.encounter_id );
+INSERT INTO temp_hiv_vitals_weight (person_id, encounter_id)
+SELECT person_id, MAX(encounter_id) FROM temp_weight_obs GROUP BY person_id;
+
+UPDATE temp_hiv_vitals_weight t SET last_weight = (SELECT o.value_numeric FROM temp_weight_obs o
+    WHERE o.encounter_id = t.encounter_id ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+UPDATE temp_hiv_vitals_weight t INNER JOIN encounter e ON e.encounter_id = t.encounter_id AND e.voided = 0
+SET t.last_weight_date = DATE(e.encounter_datetime);
 
 DROP TEMPORARY TABLE IF EXISTS temp_hiv_vitals_height;
 CREATE TEMPORARY TABLE temp_hiv_vitals_height (
@@ -543,11 +565,20 @@ last_height_date DATE
 CREATE INDEX temp_hiv_vitals_height_patient_id ON temp_hiv_vitals_height (person_id);
 CREATE INDEX temp_hiv_vitals_height_encounter_id ON temp_hiv_vitals_height (encounter_id);
 
-INSERT INTO temp_hiv_vitals_height (person_id, encounter_id)
-SELECT person_id, MAX(encounter_id) FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'HEIGHT (CM)') GROUP BY person_id;  	
+-- As for weight above
+SET @height_cm = CONCEPT_FROM_MAPPING('PIH', 'HEIGHT (CM)');
+DROP TEMPORARY TABLE IF EXISTS temp_height_obs;
+CREATE TEMPORARY TABLE temp_height_obs
+SELECT person_id, encounter_id, obs_id, date_created, value_numeric FROM obs WHERE voided = 0 AND concept_id = @height_cm;
+CREATE INDEX temp_height_obs_ei ON temp_height_obs (encounter_id, date_created, obs_id);
 
-UPDATE temp_hiv_vitals_height t SET last_height = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'HEIGHT (CM)');
-UPDATE temp_hiv_vitals_height t SET last_height_date = (SELECT DATE(encounter_datetime) FROM encounter e WHERE voided = 0 AND t.encounter_id = e.encounter_id );
+INSERT INTO temp_hiv_vitals_height (person_id, encounter_id)
+SELECT person_id, MAX(encounter_id) FROM temp_height_obs GROUP BY person_id;
+
+UPDATE temp_hiv_vitals_height t SET last_height = (SELECT o.value_numeric FROM temp_height_obs o
+    WHERE o.encounter_id = t.encounter_id ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+UPDATE temp_hiv_vitals_height t INNER JOIN encounter e ON e.encounter_id = t.encounter_id AND e.voided = 0
+SET t.last_height_date = DATE(e.encounter_datetime);
 
 -- last_visit_date
 ### For this section, putting into account restrospective data entry,
@@ -623,20 +654,39 @@ WHERE voided = 0 AND encounter_type = @hiv_dispensing_encounter)
 -- AND value_coded IN (CONCEPT_FROM_MAPPING('PIH', '3013') , CONCEPT_FROM_MAPPING('PIH', '2848'))
 GROUP BY person_id;
 
-UPDATE temp_hiv_dispensing t SET last_pickup_date = (SELECT max(encounter_datetime) FROM encounter e WHERE voided = 0 AND t.person_id = e.patient_id GROUP BY e.patient_id);
-
-UPDATE temp_hiv_dispensing t SET latest_encounter = (SELECT encounter_id FROM encounter e WHERE encounter_type = @hiv_dispensing_encounter
-AND voided = 0 AND t.person_id = patient_id and e.encounter_datetime = last_pickup_date limit 1);
+-- The latest dispensing encounter (latest encounter_datetime, then highest encounter_id) and its date. This used to
+-- take the date of the patient's latest encounter of any type, and then look for a dispensing encounter at exactly
+-- that datetime, compared with the DATE column (so at midnight): when the two differed, latest_encounter was left
+-- empty, and with it the fields below. Grouped passes over the dispensing encounters, not a lookup per patient.
+UPDATE temp_hiv_dispensing t
+INNER JOIN (
+    SELECT e.patient_id, MAX(e.encounter_id) AS encounter_id
+    FROM encounter e
+    INNER JOIN (
+        SELECT patient_id, MAX(encounter_datetime) AS last_datetime
+        FROM encounter
+        WHERE voided = 0 AND encounter_type = @hiv_dispensing_encounter
+        GROUP BY patient_id
+    ) l ON l.patient_id = e.patient_id AND l.last_datetime = e.encounter_datetime
+    WHERE e.voided = 0 AND e.encounter_type = @hiv_dispensing_encounter
+    GROUP BY e.patient_id
+) x ON x.patient_id = t.person_id
+INNER JOIN encounter le ON le.encounter_id = x.encounter_id
+SET t.latest_encounter = le.encounter_id,
+    t.last_pickup_date = DATE(le.encounter_datetime);
 
 UPDATE temp_hiv_dispensing t SET last_pickup_months_dispensed =  OBS_VALUE_NUMERIC(t.latest_encounter, 'PIH', '3102');
 
 UPDATE temp_hiv_dispensing t SET last_pickup_treatment_line = OBS_VALUE_CODED_LIST(t.latest_encounter, 'CIEL', '166073', 'en');
 
-UPDATE temp_hiv_dispensing t SET next_pickup_date = (SELECT DATE(value_datetime) FROM obs o WHERE voided = 0 AND o.encounter_id = t.latest_encounter 
-AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '5096'));
+SET @next_pickup_concept = CONCEPT_FROM_MAPPING('CIEL', '5096');
+UPDATE temp_hiv_dispensing t INNER JOIN obs o ON o.encounter_id = t.latest_encounter AND o.voided = 0 AND o.concept_id = @next_pickup_concept
+SET t.next_pickup_date = DATE(o.value_datetime);
 UPDATE temp_hiv_dispensing t SET days_late_to_pickup = TIMESTAMPDIFF(DAY, next_pickup_date, NOW());
 
-UPDATE temp_hiv_dispensing t SET agent = OBS_VALUE_TEXT(t.latest_encounter, 'CIEL', '164141');
+SET @agent_concept = CONCEPT_FROM_MAPPING('CIEL', '164141');
+UPDATE temp_hiv_dispensing t SET agent = (SELECT o.value_text FROM obs o WHERE o.voided = 0
+    AND o.encounter_id = t.latest_encounter AND o.concept_id = @agent_concept ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 -- initial art dispensing info
 set @arv1 = CONCEPT_FROM_MAPPING('PIH', '3013');
@@ -646,11 +696,12 @@ set @arv3 = CONCEPT_FROM_MAPPING('PIH', '13960');
 -- will be one row per dispensing construct 
 DROP TEMPORARY TABLE IF EXISTS temp_art_obs;
 create temporary table temp_art_obs
-SELECT person_id, encounter_id, obs_group_id, value_coded ,obs_datetime FROM 
-obs WHERE voided = 0 AND
-concept_id = CONCEPT_FROM_MAPPING('PIH', '1535') AND encounter_id IN (SELECT encounter_id FROM encounter
-WHERE voided = 0 AND encounter_type = @hiv_dispensing_encounter)
- AND value_coded IN (@arv1, @arv2, @arv3)
+SELECT o.person_id, o.encounter_id, o.obs_group_id, o.value_coded, o.obs_datetime
+FROM obs o
+INNER JOIN encounter e ON e.encounter_id = o.encounter_id AND e.voided = 0 AND e.encounter_type = @hiv_dispensing_encounter
+WHERE o.voided = 0
+AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '1535')
+AND o.value_coded IN (@arv1, @arv2, @arv3)
 ;
 create index temp_art_obs1 on temp_art_obs(person_id, obs_datetime);
 create index temp_art_obs2 on temp_art_obs(encounter_id, value_coded);
@@ -748,15 +799,21 @@ CREATE INDEX temp_hiv_art_patient ON temp_hiv_art (patient_id);
 
 set @ART_order_reason = concept_from_mapping( 'CIEL','138405');
 
--- the following will add the first row (sorted by date_activated, date_created, order_id) for each patient
-INSERT INTO temp_hiv_art (patient_id,order_id,art_start_date,initial_art_regimen)
-	SELECT o2.patient_id, o2.order_id, o2.date_activated , concept_name(o2.concept_id ,'en') FROM
-		(SELECT o.* FROM orders o
-		WHERE o.order_reason = @ART_order_reason 
-		ORDER BY date_activated, date_created, order_id ) o2
-	GROUP BY o2.patient_id
-	ORDER BY patient_id 
+-- the first ART order (by date_activated, date_created, order_id) for each patient
+-- (a GROUP BY over an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
+INSERT INTO temp_hiv_art (patient_id)
+	SELECT DISTINCT o.patient_id FROM orders o
+	WHERE o.order_reason = @ART_order_reason
 ;
+
+UPDATE temp_hiv_art t SET t.order_id =
+	(SELECT o.order_id FROM orders o
+	WHERE o.patient_id = t.patient_id AND o.order_reason = @ART_order_reason
+	ORDER BY o.date_activated, o.date_created, o.order_id LIMIT 1);
+
+UPDATE temp_hiv_art t INNER JOIN orders o ON o.order_id = t.order_id
+SET t.art_start_date = o.date_activated,
+	t.initial_art_regimen = concept_name(o.concept_id, 'en');
 
 
 UPDATE temp_hiv_art t set art_regimen = ActiveDrugConceptNameList(t.patient_id, 'CIEL','138405','en');
@@ -795,6 +852,8 @@ status							varchar(255),
 contact_construct_obs_group_id	int(11),
 PRIMARY KEY (tps_id)
 );
+-- tps_id follows obs_id (each insert has an order by): it breaks ties between statuses at the same
+-- datetime below, so it must not depend on the order MySQL happens to return rows in.
 
 -- add Partner HIV status observations (currently captured on HIV CT Form)
 -- note that an answer of 'Partner Confirmed HIV+' is translated to 'positive' to match results from other observations below
@@ -808,6 +867,7 @@ select person_id,
 from obs o 
 where concept_id = concept_from_mapping('CIEL','1436')
 and voided = 0
+order by o.obs_id
 ;
 
 -- add contact constructs where contact = partner/spouse
@@ -816,6 +876,7 @@ select obs_group_id from obs o
 where concept_id = concept_from_mapping('PIH','13265')
 and o.value_coded = concept_from_mapping('PIH','5617')
 and voided = 0
+order by o.obs_id
 ;
 
 -- update partner contact constructs for HIV result
@@ -840,7 +901,7 @@ update temp_patient t
 inner join temp_partner_status tps on tps_id =
 	(select tps2.tps_id from temp_partner_status2 tps2
 	where tps2.patient_id = t.patient_id 
-	order by tps2.status_datetime desc limit 1)
+	order by tps2.status_datetime desc, tps2.tps_id desc limit 1)
 set t.partner_hiv_status = tps.status;
 
 update temp_patient 
@@ -855,16 +916,26 @@ set biometrics_collected = 1,
 update temp_patient set  biometrics_collected = 0, biometrics_collector = null where biometrics_collected is null;
 
 
-update temp_patient t
-inner join (
-    select p.patient_id, p.location_id, p.date_completed
+-- the latest program enrollment ended by a transfer (by date_enrolled, then patient_program_id)
+-- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
+-- Found per patient first: a subquery in the join condition itself is run for every pair of rows.
+drop temporary table if exists temp_latest_transfer_program;
+create temporary table temp_latest_transfer_program (patient_id int, patient_program_id int, index (patient_id));
+insert into temp_latest_transfer_program (patient_id, patient_program_id)
+select t.patient_id,
+    (select p.patient_program_id
     from patient_program p
-    where p.outcome_concept_id = @transfer_to_zl
+    where p.patient_id = t.patient_id
+      and p.outcome_concept_id = @transfer_to_zl
       and p.voided = 0
-    order by p.date_enrolled desc
-) as latest_transfer_program
-on latest_transfer_program.patient_id = t.patient_id
-SET 
+    order by p.date_enrolled desc, p.patient_program_id desc limit 1)
+from temp_patient t;
+
+update temp_patient t
+inner join temp_latest_transfer_program x on x.patient_id = t.patient_id
+inner join patient_program latest_transfer_program
+on latest_transfer_program.patient_program_id = x.patient_program_id
+SET
     t.transfer_from_location = location_name(latest_transfer_program.location_id),
     t.transfer_from_date = latest_transfer_program.date_completed;
 
