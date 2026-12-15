@@ -104,6 +104,9 @@ CREATE TEMPORARY TABLE temp_covid_diagnosis
   diagnosis     TEXT
 );
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @diagnosis = CONCEPT_FROM_MAPPING('PIH', 'DIAGNOSIS');
+SET @diagnosis_non_coded = CONCEPT_FROM_MAPPING('PIH', 'Diagnosis or problem, non-coded');
 INSERT INTO temp_covid_diagnosis
 (
   person_id,
@@ -128,7 +131,7 @@ FROM
   obs
 WHERE
     voided = 0
-AND concept_id IN (CONCEPT_FROM_MAPPING('PIH', 'DIAGNOSIS'), CONCEPT_FROM_MAPPING('PIH', 'Diagnosis or problem, non-coded'))
+AND concept_id IN (@diagnosis, @diagnosis_non_coded)
 AND obs_group_id IN (SELECT
     obs_id
 FROM

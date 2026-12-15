@@ -528,14 +528,17 @@ UPDATE temp_obgyn_visit e
 SET 
     gyno_exam = 1;
 
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @wh_exam_1439 = CONCEPT_FROM_MAPPING('CIEL', '1439');
+SET @wh_exam_160090 = CONCEPT_FROM_MAPPING('CIEL', '160090');
+SET @wh_exam_163749 = CONCEPT_FROM_MAPPING('CIEL', '163749');
+SET @wh_exam_1440 = CONCEPT_FROM_MAPPING('CIEL', '1440');
+SET @wh_exam_163750 = CONCEPT_FROM_MAPPING('CIEL', '163750');
+SET @wh_exam_160968 = CONCEPT_FROM_MAPPING('CIEL', '160968');
 UPDATE temp_obgyn_visit e
         JOIN
     temp_obs o ON e.encounter_id = o.encounter_id
-        AND o.concept_id IN (CONCEPT_FROM_MAPPING('CIEL', '1439') , CONCEPT_FROM_MAPPING('CIEL', '160090'),
-        CONCEPT_FROM_MAPPING('CIEL', '163749'),
-        CONCEPT_FROM_MAPPING('CIEL', '1440'),
-        CONCEPT_FROM_MAPPING('CIEL', '163750'),
-        CONCEPT_FROM_MAPPING('CIEL', '160968'))
+        AND o.concept_id IN (@wh_exam_1439, @wh_exam_160090, @wh_exam_163749, @wh_exam_1440, @wh_exam_163750, @wh_exam_160968)
         AND o.concept_id IS NOT NULL
         AND o.voided = 0 
 SET 
@@ -764,6 +767,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -771,9 +775,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_primary_diagnosis_stage_encounter_id ON temp_primary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_primary_diagnosis_stage_value_coded ON temp_primary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_primary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_primary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -783,13 +787,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_primary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') primary_diagnosis FROM temp_primary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis;
 CREATE TEMPORARY TABLE temp_primary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.primary_diagnosis SEPARATOR ' | ') primary_diagnosis
+encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') primary_diagnosis
                     FROM
                         temp_primary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
@@ -825,6 +829,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage
 (
 encounter_id INT,
+obs_id INT,
 value_coded INT,
 diagnosis VARCHAR(255)
 );
@@ -832,9 +837,9 @@ diagnosis VARCHAR(255)
 CREATE INDEX temp_secondary_diagnosis_stage_encounter_id ON temp_secondary_diagnosis_stage (encounter_id);
 CREATE INDEX temp_secondary_diagnosis_stage_value_coded ON temp_secondary_diagnosis_stage (value_coded);
 
-INSERT INTO temp_secondary_diagnosis_stage (encounter_id, value_coded)
+INSERT INTO temp_secondary_diagnosis_stage (encounter_id, obs_id, value_coded)
 SELECT
-encounter_id, value_coded
+encounter_id, obs_id, value_coded
                     FROM
                         temp_obs
                     WHERE
@@ -844,13 +849,13 @@ encounter_id, value_coded
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis_stage_names;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis_stage_names
-AS SELECT encounter_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
+AS SELECT encounter_id, obs_id, CONCEPT_NAME(value_coded, 'en') secondary_diagnosis FROM temp_secondary_diagnosis_stage;
 
 DROP TEMPORARY TABLE IF EXISTS temp_secondary_diagnosis;
 CREATE TEMPORARY TABLE temp_secondary_diagnosis
 AS
 SELECT
-encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.secondary_diagnosis SEPARATOR ' | ') secondary_diagnosis
+encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.obs_id SEPARATOR ' | ') secondary_diagnosis
                     FROM
                         temp_secondary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;

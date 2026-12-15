@@ -3,6 +3,8 @@ Zanmi Lasante(ZL) - ETL Jobs to support reporting and analytics from OpenMRS at 
 
 This repository hold the ETL files for ZL.
 
+Writing ETL SQL? Read PETL's [SQL performance guide](https://github.com/PIH/petl/tree/master/docs/sql-performance) first.
+
 # Installation
 
 For implementers, see [Puppet](https://github.com/PIH/mirebalais-puppet/tree/master/mirebalais-modules/petl)

@@ -83,6 +83,11 @@ WHERE encounter_type = @intake_enc_type
 GROUP BY patient_id;
 
 -- Program Status
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @status_11582 = concept_from_mapping('PIH','11582');
+SET @status_11583 = concept_from_mapping('PIH','11583');
+SET @status_1345 = concept_from_mapping('PIH','1345');
+SET @status_2224 = concept_from_mapping('PIH','2224');
 UPDATE oncology_monthly_summary tgt
 SET latest_oncology_program_status = (
 SELECT 
@@ -94,11 +99,13 @@ WHERE pp.patient_id = tgt. patient_id -- 267645
 AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_program_id FROM ltst_prog_stats)
 AND pp.voided = 0
 AND ps.voided = 0
-AND pws.concept_id IN (concept_from_mapping('PIH','11582'),concept_from_mapping('PIH','11583'),concept_from_mapping('PIH','1345'),concept_from_mapping('PIH','2224'))
+AND pws.concept_id IN (@status_11582, @status_11583, @status_1345, @status_2224)
 ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
 LIMIT 1 );
 
 -- Treatment Status
+SET @treatment_10364 = concept_from_mapping('PIH','10364');
+SET @treatment_10359 = concept_from_mapping('PIH','10359');
 UPDATE oncology_monthly_summary tgt
 SET latest_oncology_treatment_status = (
 SELECT 
@@ -110,7 +117,7 @@ WHERE pp.patient_id = tgt. patient_id -- 267645
 AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_program_id FROM ltst_prog_stats)
 AND pp.voided = 0
 AND ps.voided = 0
-AND pws.concept_id IN (concept_from_mapping('PIH','10364'),concept_from_mapping('PIH','10359'))
+AND pws.concept_id IN (@treatment_10364, @treatment_10359)
 ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
 LIMIT 1 );
 

@@ -35,31 +35,41 @@ where patient_id in
 
 ## ADD IDENTIFIERS TO PATIENT TABLE
 
-update temp_patient p
-    inner join
-    (select i.patient_id, i.identifier
+-- each patient's earliest identifier of the type (by date_created, then patient_identifier_id)
+-- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
+-- Found per patient first: a subquery in the join condition itself is run for every pair of rows.
+drop temporary table if exists temp_first_identifier;
+create temporary table temp_first_identifier (patient_id int, dossier_id int, zlemr_id int, index (patient_id));
+insert into temp_first_identifier (patient_id, dossier_id, zlemr_id)
+select p.patient_id,
+    (select i.patient_identifier_id
      from patient_identifier i
               inner join patient_identifier_type pit on i.identifier_type = pit.patient_identifier_type_id
-     where i.voided = 0
+     where i.patient_id = p.patient_id
+       and i.voided = 0
        and pit.name = 'Nimewo Dosye'
-     order by i.date_created asc
-    ) dos
-    on p.patient_id = dos.patient_id
+     order by i.date_created asc, i.patient_identifier_id asc limit 1),
+    (select i.patient_identifier_id
+     from patient_identifier i
+              inner join patient_identifier_type pit on i.identifier_type = pit.patient_identifier_type_id
+              inner join location l2 on i.location_id = l2.location_id
+     where i.patient_id = p.patient_id
+       and i.voided = 0
+       and pit.name = 'ZL EMR ID'
+     order by i.date_created asc, i.patient_identifier_id asc limit 1)
+from temp_patient p;
+
+update temp_patient p
+    inner join temp_first_identifier f on f.patient_id = p.patient_id
+    inner join patient_identifier dos on dos.patient_identifier_id = f.dossier_id
 set p.dossier_num = dos.identifier;
 
 update temp_patient p
-    inner join
-    (select i.patient_id, i.identifier, l.name as location_name
-     from patient_identifier i
-              inner join patient_identifier_type pit on i.identifier_type = pit.patient_identifier_type_id
-              inner join location l on i.location_id = l.location_id
-     where i.voided = 0
-       and pit.name = 'ZL EMR ID'
-     order by i.date_created asc
-    ) dos
-    on p.patient_id = dos.patient_id
+    inner join temp_first_identifier f on f.patient_id = p.patient_id
+    inner join patient_identifier dos on dos.patient_identifier_id = f.zlemr_id
+    inner join location l on l.location_id = dos.location_id
 set p.zlemr_id       = dos.identifier,
-    p.loc_registered = dos.location_name;
+    p.loc_registered = l.name;
 
 
 ## START BUILDING VACCINATION TABLE

@@ -127,59 +127,23 @@ UPDATE temp_TB_screening t SET tb_screening_bool = IF(cough_result_concept = @pr
 
 -- The ascending/descending indexes are calculated ordering on the screening date
 -- new temp tables are used to build them and then joined into the main temp table. 
+DROP TEMPORARY TABLE IF EXISTS temp_screening_order;
+CREATE TEMPORARY TABLE temp_screening_order (INDEX (patient_id, tb_screening_date, encounter_id))
+SELECT patient_id, tb_screening_date, encounter_id FROM temp_TB_screening;
+
 -- index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_screening_index_asc;
-CREATE TEMPORARY TABLE temp_screening_index_asc
-(
-    SELECT
-            patient_id,
-            encounter_id,
-            tb_screening_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_id,
-            encounter_id,
-            tb_screening_date,
-            @u:= patient_id
-      FROM temp_TB_screening,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id ASC, tb_screening_date ASC, encounter_id ASC
-        ) index_ascending);
-
-CREATE INDEX tsia_eid ON temp_screening_index_asc(encounter_id);
-
-UPDATE temp_TB_screening t
-INNER JOIN temp_screening_index_asc tsia ON tsia.encounter_id = t.encounter_id
-SET t.index_ascending = tsia.index_asc;
+UPDATE temp_TB_screening t SET t.index_ascending =
+    (SELECT COUNT(*) FROM temp_screening_order c
+     WHERE c.patient_id = t.patient_id
+       AND (c.tb_screening_date < t.tb_screening_date
+            OR (c.tb_screening_date = t.tb_screening_date AND c.encounter_id < t.encounter_id))) + 1;
 
 -- index descending
-DROP TEMPORARY TABLE IF EXISTS temp_screening_index_desc;
-CREATE TEMPORARY TABLE temp_screening_index_desc
-(
-    SELECT
-            patient_id,
-            encounter_id,
-            tb_screening_date,
-            index_DESC
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_DESC,
-            patient_id,
-            encounter_id,
-            tb_screening_date,
-            @u:= patient_id
-      FROM temp_TB_screening,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id DESC, tb_screening_date DESC, encounter_id DESC
-        ) index_DESCending);
-
-CREATE INDEX tsid_eid ON temp_screening_index_desc(encounter_id);
-
-UPDATE temp_TB_screening t
-INNER JOIN temp_screening_index_desc tsid ON tsid.encounter_id = t.encounter_id
-SET t.index_descending = tsid.index_desc;
+UPDATE temp_TB_screening t SET t.index_descending =
+    (SELECT COUNT(*) FROM temp_screening_order c
+     WHERE c.patient_id = t.patient_id
+       AND (c.tb_screening_date > t.tb_screening_date
+            OR (c.tb_screening_date = t.tb_screening_date AND c.encounter_id > t.encounter_id))) + 1;
 
 SELECT
 ZLEMR(patient_id) emr_id,

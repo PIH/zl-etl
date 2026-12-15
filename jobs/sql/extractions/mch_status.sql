@@ -50,7 +50,9 @@ select
 from patient_program pp 
 left outer join patient_state ps on pp.patient_program_id = ps.patient_program_id and ps.voided = 0
 where pp.program_id = @mch_program_id 
-and pp.voided = 0 ;
+and pp.voided = 0
+-- patient_state_id is numbered in insert order: a stated order gives each row the same number on every engine and plan.
+order by pp.patient_program_id, ps.patient_state_id;
 
 select * from patient_program pp ;
 

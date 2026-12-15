@@ -546,6 +546,11 @@ set t.number_prenatal_visits = o.number_prenatal_visits,
 
 -- diagnosis information
 drop temporary table if exists temp_dx;
+-- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @dx_7539 = concept_from_mapping('PIH','7539');
+SET @dx_3064 = concept_from_mapping('PIH','3064');
+SET @dx_1379 = concept_from_mapping('PIH','1379');
+SET @dx_7537 = concept_from_mapping('PIH','7537');
 CREATE TEMPORARY TABLE temp_dx
 SELECT 	t.encounter_id,
 		obs_group_id,
@@ -554,7 +559,7 @@ SELECT 	t.encounter_id,
 		value_coded
 from temp_delivery t
 inner join temp_obs o on o.encounter_id = t.encounter_id and o.voided = 0
-	and o.concept_id in (concept_from_mapping('PIH','7539'), concept_from_mapping('PIH','3064'),  concept_from_mapping('PIH','1379'),concept_from_mapping('PIH','7537')) 
+	and o.concept_id IN (@dx_7539, @dx_3064, @dx_1379, @dx_7537) 
 ;
 
 create index temp_dx_obs_id on temp_dx(obs_id);
