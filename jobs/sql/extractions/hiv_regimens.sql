@@ -125,14 +125,18 @@ update temp_HIV_regimens t
 set t.duration_units = concept_name(duration_unit_id, @locale);
 
 
--- add art treatment line  
+-- add art treatment line (the latest entered obs in the encounter)
 update temp_HIV_regimens t
-inner join obs o on o.voided =0 and o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL','166073')
+inner join (select encounter_id, max(obs_id) obs_id from obs where voided =0 and concept_id = concept_from_mapping('CIEL','166073')
+  group by encounter_id) l on l.encounter_id = t.encounter_id
+inner join obs o on o.obs_id = l.obs_id
 set art_treatment_line = concept_name(o.value_coded,'en'); 
 
--- end reason for discontinues
+-- end reason for discontinues (the latest discontinue order, highest order_id)
 update temp_HIV_regimens t
-inner join orders o on o.voided = 0 and o.previous_order_id = t.order_id and o.order_action = 'DISCONTINUE'
+inner join (select previous_order_id, max(order_id) order_id from orders where voided = 0 and order_action = 'DISCONTINUE'
+  group by previous_order_id) l on l.previous_order_id = t.order_id
+inner join orders o on o.order_id = l.order_id
 set t.end_reasons = concept_name(o.order_reason,'en')
 where t.end_date is not null;
 
