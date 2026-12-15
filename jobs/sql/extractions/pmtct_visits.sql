@@ -45,6 +45,17 @@ where o.voided = 0;
 
 create index temp_obs_concept_id on temp_obs(concept_id);
 create index temp_obs_ei on temp_obs(encounter_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+-- latest entered obs (highest obs_id) per encounter and question, and per encounter and answer, so the
+-- UPDATEs below match one obs (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest;
+create temporary table temp_obs_latest (encounter_id int, concept_id int, obs_id int, index (encounter_id, concept_id))
+select encounter_id, concept_id, max(obs_id) as obs_id from temp_obs group by encounter_id, concept_id;
+
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest_answer;
+create temporary table temp_obs_latest_answer (encounter_id int, value_coded int, obs_id int, index (encounter_id, value_coded))
+select encounter_id, value_coded, max(obs_id) as obs_id from temp_obs where value_coded is not null group by encounter_id, value_coded;
 
 -- visit date
 UPDATE temp_pmtct_visit t SET t.visit_date = VISIT_DATE(t.encounter_id);
@@ -97,8 +108,9 @@ SET @bloody_cough_result_concept_id = CONCEPT_FROM_MAPPING('PIH', '970');
 SET @dyspnea_result_concept_id = CONCEPT_FROM_MAPPING('PIH', '5960');
 SET @chest_pain_result_concept_id = CONCEPT_FROM_MAPPING('PIH', '136');
 
+-- latest entered of these obs
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND value_coded IN 
+INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM temp_obs_latest_answer WHERE value_coded IN 
 (
 @fever_result_concept_id,
 @weight_loss_result_concept_id,
@@ -108,39 +120,48 @@ INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND value_coded IN
 @bloody_cough_result_concept_id,
 @dyspnea_result_concept_id,
 @chest_pain_result_concept_id
-)
+) GROUP BY encounter_id) l ON l.encounter_id = t.encounter_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.obs_date = o.obs_datetime;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @fever_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @fever_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET fever_result_concept = o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @weight_loss_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @weight_loss_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET weight_loss_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @cough_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @cough_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET cough_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @tb_contact_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @tb_contact_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET tb_contact_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @lymph_pain_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @lymph_pain_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET lymph_pain_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @bloody_cough_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @bloody_cough_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET bloody_cough_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @dyspnea_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @dyspnea_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET dyspnea_result_concept =o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @chest_pain_result_concept_id
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.value_coded = @chest_pain_result_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET chest_pain_result_concept = o.concept_id;
 
 UPDATE temp_pmtct_tb_visits t SET tb_screening_date = IF(cough_result_concept = @present, t.obs_date,
@@ -158,22 +179,26 @@ UPDATE temp_pmtct_visit t SET tb_screening_date = (SELECT tb_screening_date FROM
 -- next visit date
 set @next_visit_concept_id = concept_from_mapping('PIH','5096');
 UPDATE temp_pmtct_visit t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.concept_id = @next_visit_concept_id
+INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @next_visit_concept_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET next_visit_date = o.value_datetime;
 
 -- breastfeeding data
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('PIH','13642') and o.voided = 0
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','13642')
+inner join temp_obs o on o.obs_id = l.obs_id
 set breastfeeding_status = concept_name(o.value_coded, @locale);
 
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('PIH','6889') and o.voided = 0
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','6889')
+inner join temp_obs o on o.obs_id = l.obs_id
 set last_breastfeeding_date = o.value_datetime;
 
 set @yes = concept_from_mapping('PIH','1065');
 set @no = concept_from_mapping('PIH','1066');
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('PIH','14990') and o.voided = 0
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','14990')
+inner join temp_obs o on o.obs_id = l.obs_id
 set delivery = 
 	CASE  o.value_coded
 		when @yes then 1
@@ -182,7 +207,8 @@ set delivery =
 	
 
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('PIH','5599') and o.voided = 0
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','5599')
+inner join temp_obs o on o.obs_id = l.obs_id
 set delivery_datetime = o.value_datetime;
 
 update temp_pmtct_visit t
