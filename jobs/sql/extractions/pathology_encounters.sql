@@ -205,16 +205,20 @@ limit 1);
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_processed_obs_id
 inner join users u on o.creator  = u.user_id 
-inner join person_name pn on pn.person_id = u.person_id 
+inner join (select pn.person_id, max(pn.person_name_id) person_name_id from person_name pn
+	inner join users pu on pu.person_id = pn.person_id group by pn.person_id) lpn on lpn.person_id = u.person_id -- latest name (P10)
+inner join person_name pn on pn.person_name_id = lpn.person_name_id
 set process_user_entered = concat(given_name, ' ', family_name);
 
 update temp_pathology t
 set specimen_accession_number = obs_value_text_from_temp(t.encounter_id, 'PIH','10840'); 
 
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.concept_id = concept_from_mapping ('PIH','7818')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and concept_id = concept_from_mapping ('PIH','7818')
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston = 
 	CASE o.value_coded
 		WHEN concept_from_mapping('PIH','YES') then 1
@@ -222,18 +226,22 @@ set t.specimen_to_boston =
 	END  ;
 
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.obs_group_id is null -- the "sent to Boston" data is not in a construct, like "sent to PAP" data is 
-	and o.concept_id = concept_from_mapping ('PIH','14239')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and obs_group_id is null -- the "sent to Boston" data is not in a construct, like "sent to PAP" data is 
+	and concept_id = concept_from_mapping ('PIH','14239')
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston_date = o.value_datetime  ;
 
 update temp_pathology t
 set specimen_to_pop_obs_groupid = obs_id_from_temp(t.encounter_id, 'PIH','14315',0);
 
 update temp_pathology t
-inner join temp_obs o on o.obs_group_id = t.specimen_to_pop_obs_groupid
-	and o.concept_id = concept_from_mapping('PIH','7817')
+inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
+	where concept_id = concept_from_mapping('PIH','7817')
+	group by obs_group_id) l on l.obs_group_id = t.specimen_to_pop_obs_groupid -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set specimen_to_pap =
 	CASE o.value_coded
 		WHEN concept_from_mapping('PIH','YES') then 1
@@ -273,16 +281,20 @@ set t.latest_results_obs_id =
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_results_obs_id
 inner join users u on o.creator  = u.user_id 
-inner join person_name pn on pn.person_id = u.person_id 
+inner join (select pn.person_id, max(pn.person_name_id) person_name_id from person_name pn
+	inner join users pu on pu.person_id = pn.person_id group by pn.person_id) lpn on lpn.person_id = u.person_id -- latest name (P10)
+inner join person_name pn on pn.person_name_id = lpn.person_name_id
 set result_user_entered = concat(given_name, ' ', family_name);
 
 update temp_pathology t
 set results_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH','10783');
 
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.concept_id = concept_from_mapping ('PIH','7907')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and concept_id = concept_from_mapping ('PIH','7907')
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.results_note = o.value_text ;
 
 update temp_pathology t
