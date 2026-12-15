@@ -195,111 +195,138 @@ inner join locations l on l.location_id = v.location_id
 set t.visit_location = l.location_name,
     t.site = l.location_name;
 
+-- latest entered vaccination group (highest obs_group_id) per encounter, vaccine and dose
+drop temporary table if exists temp_vaccinations_latest;
+create temporary table temp_vaccinations_latest
+select encounter_id, vaccine, dose_number, max(obs_group_id) as obs_group_id
+from temp_vaccinations
+group by encounter_id, vaccine, dose_number;
+create index temp_vaccinations_latest_evd on temp_vaccinations_latest (encounter_id, vaccine, dose_number);
+
 # BACILLE CAMILE-GUERIN VACCINATION
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd4e004-26fe-102b-80cb-0017a47871b2' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd4e004-26fe-102b-80cb-0017a47871b2' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.bcg_1 = v.vaccine_date;
 
 # ORAL POLIO VACCINATION
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 0
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 0
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_0 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 2
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 2
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_2 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 3
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 3
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_3 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 11
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 11
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_booster_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and v.dose_number = 12
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2' and l.dose_number = 12
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.polio_booster_2 = v.vaccine_date;
 
 # PENTAVALENT PNEUMOVAX
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.pentavalent_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 2
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 2
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.pentavalent_2 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 3
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 3
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.pentavalent_3 = v.vaccine_date;
 
 # ROTAVIRUS VACCINE
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.rotavirus_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 2
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 2
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.rotavirus_2 = v.vaccine_date;
 
 # MEASLES/RUBELLA VACCINE
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '162586AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '162586AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.mmr_1 = v.vaccine_date;
 
 # DIPTHERIA / TETANUS
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 0
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 0
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_0 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 1
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 1
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 2
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 2
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_2 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 3
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 3
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_3 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 11
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 11
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_booster_1 = v.vaccine_date;
 
 update temp_encounter e
-    inner join temp_vaccinations v on e.encounter_id = v.encounter_id and
-                                      v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and v.dose_number = 12
+    inner join temp_vaccinations_latest l on e.encounter_id = l.encounter_id and
+                                      l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2' and l.dose_number = 12
+    inner join temp_vaccinations v on v.obs_group_id = l.obs_group_id
 set e.tetanus_booster_2 = v.vaccine_date;
 
 ## EXECUTE FINAL SELECTION, JOINING ON ABOVE TABLES
