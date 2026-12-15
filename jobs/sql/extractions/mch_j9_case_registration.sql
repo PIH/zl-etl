@@ -169,10 +169,14 @@ inner join obs o on o.obs_id =
 set t.actual_delivery_date = date(o.value_datetime);
 
 -- Baby's mother: return dossier id of mother (parent who is female) if the patient is < 1 year
+-- (latest entered relationship, if there is more than one)
 update temp_J9_patients t
-    left outer join relationship rm on rm.person_b = t.patient_id and rm.voided = 0 and rm.relationship = @aParentToB
-        and gender(rm.person_a) = 'F'
+    left outer join (select r.person_b, max(r.relationship_id) as relationship_id from relationship r
+        where r.voided = 0 and r.relationship = @aParentToB
+        and gender(r.person_a) = 'F'
+        group by r.person_b) lm on lm.person_b = t.patient_id
         and  TIMESTAMPDIFF(YEAR,t.birthdate, now()) < 1
+    left outer join relationship rm on rm.relationship_id = lm.relationship_id
 -- mother's dossier id
 set t.mama_dossier = dosId(rm.person_a);
 
