@@ -111,6 +111,7 @@ SELECT * FROM temp_covid_lab_encounters
 UNION ALL
 SELECT * FROM temp_covid_lab_results_app_encounter
 ;
+CREATE INDEX temp_final_covid_lab_encounters_oi ON temp_final_covid_lab_encounters(obs_id);
 
 -- Delete test patients
 DELETE FROM temp_final_covid_lab_encounters
@@ -348,22 +349,32 @@ UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters 
         tcl.visit_location = tfcl.visit_location,
         tcl.site = tfcl.site;
 
+-- latest entered result obs (highest obs_id) per encounter and test, so each update below matches one row
+-- (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_app_latest;
+CREATE TEMPORARY TABLE temp_covid_lab_app_latest (encounter_id INT, concept_id INT, obs_id INT, INDEX (encounter_id, concept_id))
+SELECT encounter_id, concept_id, MAX(obs_id) AS obs_id FROM temp_final_covid_lab_encounters WHERE obs_id IS NOT NULL GROUP BY encounter_id, concept_id;
+
 ### Antibody lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853')
-    SET antibody_results = CONCEPT_NAME(value_coded, 'en'),
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853')
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET antibody_results = CONCEPT_NAME(tfc.value_coded, 'en'),
         tcl.obs_id = tfc.obs_id;
 
 ### Antigen lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852')
-    SET antigen_results = CONCEPT_NAME(value_coded, 'en');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852')
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET antigen_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### RT PCR lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840')
-    SET pcr_results = CONCEPT_NAME(value_coded, 'en');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840')
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET pcr_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### Gene expert lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865')
-    SET genexpert_results = CONCEPT_NAME(value_coded, 'en');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865')
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET genexpert_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### Final query
 DROP TEMPORARY TABLE IF EXISTS temp_final_query;
