@@ -125,23 +125,29 @@ update temp_mch_birth t set c_section_maternal_reasons = obs_from_group_id_value
 -- TO DO: the following could use obs_from_group_id_comment_from_temp function but that function needs to be rewritten
 -- to pass in an answer in addition to the question.  this will involve changing wherever that function is used
 update temp_mch_birth t 
-inner join temp_obs o on o.obs_group_id = t.birth_obs_group_id
-	and o.concept_id = concept_from_mapping('PIH','13571')
-	and o.value_coded = concept_from_mapping('PIH','5622')
+inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
+	where concept_id = concept_from_mapping('PIH','13571')
+	and value_coded = concept_from_mapping('PIH','5622')
+	group by obs_group_id) l on l.obs_group_id = t.birth_obs_group_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set  other_c_section_maternal_reasons = o.comments;
 
 update temp_mch_birth t set c_section_fetal_reasons = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','13572',@locale);
 update temp_mch_birth t 
-inner join temp_obs o on o.obs_group_id = t.birth_obs_group_id
-	and o.concept_id = concept_from_mapping('PIH','13572')
-	and o.value_coded = concept_from_mapping('PIH','5622')
+inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
+	where concept_id = concept_from_mapping('PIH','13572')
+	and value_coded = concept_from_mapping('PIH','5622')
+	group by obs_group_id) l on l.obs_group_id = t.birth_obs_group_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set  other_c_section_fetal_reason = o.comments;
 
 update temp_mch_birth t set c_section_obstetrical_reasons   = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','13573',@locale);
 update temp_mch_birth t 
-inner join temp_obs o on o.obs_group_id = t.birth_obs_group_id
-	and o.concept_id = concept_from_mapping('PIH','13573')
-	and o.value_coded = concept_from_mapping('PIH','5622')
+inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
+	where concept_id = concept_from_mapping('PIH','13573')
+	and value_coded = concept_from_mapping('PIH','5622')
+	group by obs_group_id) l on l.obs_group_id = t.birth_obs_group_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set  other_c_section_obstetrical_reason = o.comments;
 
 -- Sets visit_id from the encounter.
