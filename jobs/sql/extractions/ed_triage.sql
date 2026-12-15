@@ -125,84 +125,115 @@ UPDATE temp_ED_Triage t
 inner join visit v on t.visit_id = v.visit_id
 set t.ED_Visit_Start_Datetime = v.date_started;
 
+-- latest entered obs (highest obs_id) per triage encounter and question, so each update below matches one obs
+drop temporary table if exists temp_ed_triage_latest_obs;
+create temporary table temp_ed_triage_latest_obs (encounter_id int, concept_id int, obs_id int, index (encounter_id, concept_id))
+select o.encounter_id, o.concept_id, max(o.obs_id) as obs_id
+from temp_ED_Triage t
+inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
+group by o.encounter_id, o.concept_id;
+
 set @queue_status = concept_from_mapping('PIH','Triage queue status');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@queue_status
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@queue_status
+inner join obs o on o.obs_id = l.obs_id
 set t.Triage_queue_status = concept_name(o.value_coded,@locale);
 
 set @triage_color = concept_from_mapping('PIH','Triage color classification');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@triage_color
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@triage_color
+inner join obs o on o.obs_id = l.obs_id
 set t.Triage_Color = concept_name(o.value_coded,@locale);
 
 set @triage_score = concept_from_mapping('PIH','Triage score');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@triage_score
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@triage_score
+inner join obs o on o.obs_id = l.obs_id
 set t.Triage_Score = o.value_numeric;
 
 set @chief_complaint = concept_from_mapping('CIEL','160531');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@chief_complaint
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@chief_complaint
+inner join obs o on o.obs_id = l.obs_id
 set t.Chief_Complaint = o.value_text;
 
 set @weight = concept_from_mapping('PIH','WEIGHT (KG)');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@weight
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@weight
+inner join obs o on o.obs_id = l.obs_id
 set t.Weight_KG = o.value_numeric;
 
 set @mobility = concept_from_mapping('PIH','Mobility');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@mobility
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@mobility
+inner join obs o on o.obs_id = l.obs_id
 set t.Mobility = concept_name(o.value_coded,@locale);
 
 set @rr = concept_from_mapping('PIH','RESPIRATORY RATE');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id = @rr
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id = @rr
+inner join obs o on o.obs_id = l.obs_id
 set t.Respiratory_Rate = o.value_numeric;
 
 set @o2 = concept_from_mapping('PIH','BLOOD OXYGEN SATURATION');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@o2
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@o2
+inner join obs o on o.obs_id = l.obs_id
 set t.Blood_Oxygen_Saturation = o.value_numeric;
 
 set @pulse = concept_from_mapping('PIH','PULSE');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@pulse
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@pulse
+inner join obs o on o.obs_id = l.obs_id
 set t.Pulse = o.value_numeric;
 
 set @sbp = concept_from_mapping('PIH','SYSTOLIC BLOOD PRESSURE');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id = @sbp
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id = @sbp
+inner join obs o on o.obs_id = l.obs_id
 set t.Systolic_Blood_Pressure = o.value_numeric;
 
 set @dbp = concept_from_mapping('PIH','DIASTOLIC BLOOD PRESSURE');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@dbp
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@dbp
+inner join obs o on o.obs_id = l.obs_id
 set t.Diastolic_Blood_Pressure = o.value_numeric;
 
 set @temp = concept_from_mapping('PIH','TEMPERATURE (C)');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =concept_from_mapping('PIH','TEMPERATURE (C)')
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =concept_from_mapping('PIH','TEMPERATURE (C)')
+inner join obs o on o.obs_id = l.obs_id
 set t.Temperature_C = o.value_numeric;
 
 set @triage_diagnosis =concept_from_mapping('PIH','Triage diagnosis');
 set @response = concept_from_mapping('PIH','Response triage symptom');
-update temp_ED_Triage t
+
+-- latest entered triage diagnosis (highest obs_id) per encounter and symptom set, so each update below matches one obs
+drop temporary table if exists temp_ed_triage_dx_latest;
+create temporary table temp_ed_triage_dx_latest (encounter_id int, concept_set int, obs_id int, index (encounter_id, concept_set))
+select o.encounter_id, cs.concept_set, max(o.obs_id) as obs_id
+from temp_ED_Triage t
 inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
   and o.concept_id = @triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @response
+inner join concept_set cs on cs.concept_id = o.value_coded
+group by o.encounter_id, cs.concept_set;
+
+update temp_ED_Triage t
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @response
+inner join obs o on o.obs_id = l.obs_id
 set t.Response = concept_name(o.value_coded,@locale);
 
 
@@ -215,95 +246,100 @@ set t.Trauma_Present = concept_name(o.value_coded,@locale);
 
 set @neuro = concept_from_mapping('PIH','Neurological triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id = @triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @neuro
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @neuro
+inner join obs o on o.obs_id = l.obs_id
 set t.Neurological = concept_name(o.value_coded,@locale);
 
 set @burn = concept_from_mapping('PIH','Burn triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @burn
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @burn
+inner join obs o on o.obs_id = l.obs_id
 set t.Burn = concept_name(o.value_coded,@locale);
 
 set @glucose = concept_from_mapping('PIH','Glucose triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @glucose
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @glucose
+inner join obs o on o.obs_id = l.obs_id
 set t.Glucose = concept_name(o.value_coded,@locale);
 
 set @tt =  concept_from_mapping('PIH','Trauma triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @tt
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @tt
+inner join obs o on o.obs_id = l.obs_id
 set t.Trauma_type = concept_name(o.value_coded,@locale);
 
 set @digestive = concept_from_mapping('PIH','Digestive triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @digestive
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @digestive
+inner join obs o on o.obs_id = l.obs_id
 set t.Digestive = concept_name(o.value_coded,@locale);
 
 set @pregancy = concept_from_mapping('PIH','10721');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @pregancy
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @pregancy
+inner join obs o on o.obs_id = l.obs_id
 set t.Pregnancy = concept_name(o.value_coded,@locale);
 
 set @respiratory =  concept_from_mapping('PIH','Respiratory triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id = @triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set =@respiratory 
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @respiratory
+inner join obs o on o.obs_id = l.obs_id
 set t.Respiratory = concept_name(o.value_coded,@locale);
 
 set @pain = concept_from_mapping('PIH','Pain triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @pain
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @pain
+inner join obs o on o.obs_id = l.obs_id
 set t.Pain = concept_name(o.value_coded,@locale);
 
 set @other = concept_from_mapping('PIH','Other triage symptom');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =@triage_diagnosis
-inner join concept_set cs on cs.concept_id = o.value_coded and cs.concept_set = @other
+inner join temp_ed_triage_dx_latest l on l.encounter_id = t.encounter_id
+  and l.concept_set = @other
+inner join obs o on o.obs_id = l.obs_id
 set t.Other_Symptom = concept_name(o.value_coded,@locale);
 
 set @ci = concept_from_mapping('PIH','CLINICAL IMPRESSION COMMENTS');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@ci
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@ci
+inner join obs o on o.obs_id = l.obs_id
 set t.Clinical_Impression = o.value_text;
 
 set @pregancy_test = concept_from_mapping('PIH','B-HCG');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@pregancy_test
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@pregancy_test
+inner join obs o on o.obs_id = l.obs_id
 set t.Pregnancy_Test = concept_name(o.value_coded,@locale);
 
 set @gv = concept_from_mapping('PIH','SERUM GLUCOSE');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id = @gv
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id = @gv
+inner join obs o on o.obs_id = l.obs_id
 set t.Glucose_Value = o.value_numeric;
 
 set @pd = concept_from_mapping('PIH','Paracetamol dose (mg)');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id =@pd
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id =@pd
+inner join obs o on o.obs_id = l.obs_id
 set t.Paracetamol_dose = o.value_numeric;
 
 set @wait = concept_from_mapping('PIH','3077');
 update temp_ED_Triage t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-and o.concept_id = @wait
+inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
+and l.concept_id = @wait
+inner join obs o on o.obs_id = l.obs_id
 set t.Wait_Minutes = round(o.value_numeric/60,0);
 
 -- since treatment administered will be a list of obs potentially, 
