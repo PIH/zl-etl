@@ -95,17 +95,27 @@ where o.voided = 0;
 create index temp_obs_concept_id on temp_obs(concept_id);
 create index temp_obs_ogi on temp_obs(obs_group_id);
 create index temp_obs_ci1 on temp_obs(obs_group_id, concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+-- each question's latest entered obs in the diagnosis group (highest obs_id), so the UPDATEs below match one row (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_obs_group_latest;
+create temporary table temp_obs_group_latest (obs_group_id int, concept_id int, obs_id int, index (obs_group_id, concept_id))
+select obs_group_id, concept_id, max(obs_id) as obs_id from temp_obs
+where obs_group_id is not null
+group by obs_group_id, concept_id;
 
  -- details for coded diagnoses
 update temp_diagnoses t set t.diagnosis_entered = concept_name(diagnosis_concept,'en');
 update temp_diagnoses t set t.diagnosis_coded_fr = concept_name(diagnosis_concept,'fr');
 
 update temp_diagnoses t
-inner join temp_obs o on o.obs_group_id = t.obs_group_id and o.concept_id = concept_from_mapping( 'PIH','7537')
+inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = concept_from_mapping( 'PIH','7537')
+inner join temp_obs o on o.obs_id = l.obs_id
 set t.dx_order = concept_name(o.value_coded, @locale);
 
 update temp_diagnoses t
-inner join temp_obs o on o.obs_group_id = t.obs_group_id and o.concept_id = concept_from_mapping( 'PIH','1379')
+inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = concept_from_mapping( 'PIH','1379')
+inner join temp_obs o on o.obs_id = l.obs_id
 set t.certainty = concept_name(o.value_coded, @locale);
 
 -- diagnosis concept-level info
