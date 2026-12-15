@@ -186,9 +186,11 @@ SET t.ncd_enrolled = 0 WHERE t.ncd_enrolled IS NULL;
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
 update temp_ncd_heart_failure t
-inner join person_attribute pa on pa.person_id = t.patient_id
-    and pa.voided = 0
-    and pa.person_attribute_type_id = @healthCenterAttr
+inner join (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
+    where voided = 0
+    and person_attribute_type_id = @healthCenterAttr
+    group by person_id) lpa on lpa.person_id = t.patient_id -- the latest attribute (P10)
+inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id
 inner join location l on l.location_id = pa.value
 set t.health_center = l.name,
     t.site = l.name;
