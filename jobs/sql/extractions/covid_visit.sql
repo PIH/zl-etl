@@ -175,6 +175,22 @@ where o.voided = 0;
 
 create index temp_covid_obs_concept_id on temp_covid_obs(concept_id);
 create index temp_covid_obs_ei on temp_covid_obs(encounter_id);
+create index temp_covid_obs_oi on temp_covid_obs(obs_id);
+
+-- each question's latest entered obs (highest obs_id) in each encounter and in each obs group,
+-- so the UPDATEs below match one row (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_covid_latest_obs;
+create temporary table temp_covid_latest_obs (encounter_id int, concept_id int, obs_id int, index (encounter_id, concept_id))
+select o.encounter_id, o.concept_id, max(o.obs_id) as obs_id
+from temp_covid_obs o
+group by o.encounter_id, o.concept_id;
+
+DROP TEMPORARY TABLE IF EXISTS temp_covid_group_latest_obs;
+create temporary table temp_covid_group_latest_obs (obs_group_id int, concept_id int, obs_id int, index (obs_group_id, concept_id))
+select o.obs_group_id, o.concept_id, max(o.obs_id) as obs_id
+from temp_covid_obs o
+where o.obs_group_id is not null
+group by o.obs_group_id, o.concept_id;
 
 UPDATE temp_covid_visit tc LEFT JOIN encounter_type et ON tc.encounter_type_id = et.encounter_type_id
 SET encounter_type = et.name;
@@ -392,7 +408,8 @@ set attempted_suicide = if(o.concept_id is null, null,'1' );
 -- Symptom name, uncoded (text)
 -- UPDATE temp_covid_visit SET other_symptom = OBS_VALUE_TEXT(encounter_id, 'CIEL', '165996');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '165996')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '165996')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.other_symptom = o.value_text
 ;
 
@@ -400,37 +417,43 @@ set t.other_symptom = o.value_text
 -- vitals
 -- UPDATE temp_covid_visit SET temp = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5088');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5088')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5088')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.temp = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET heart_rate = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5087');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5087')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5087')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.heart_rate = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET respiratory_rate = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5242');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5242')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5242')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.respiratory_rate = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET bp_systolic = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5085');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5085')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5085')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.bp_systolic = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET bp_diastolic = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5086');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5086')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5086')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.bp_diastolic = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET SpO2 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '5092');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '5092')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '5092')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.SpO2 = o.value_numeric
 ;
 
@@ -455,7 +478,8 @@ set t.cap_refill = i.ret;
 
 -- UPDATE temp_covid_visit SET cap_refill_time = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '162513');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '162513')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '162513')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.cap_refill_time = o.value_numeric
 ;
 
@@ -482,7 +506,8 @@ set t.general_exam = i.ret;
 
 -- UPDATE temp_covid_visit SET general_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163042');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163042')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163042')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.general_findings = o.value_text;
 
 -- HEENT
@@ -497,7 +522,8 @@ set t.heent = i.ret;
 
 -- UPDATE temp_covid_visit SET heent_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163045');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163045')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163045')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.heent_findings = o.value_text;
 
 -- Neck
@@ -512,7 +538,8 @@ set t.neck = i.ret;
 
 -- UPDATE temp_covid_visit SET neck_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '165983');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '165983')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '165983')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.neck_findings = o.value_text
 ;
 
@@ -528,7 +555,8 @@ set t.chest = i.ret;
 
 -- UPDATE temp_covid_visit SET chest_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '160689');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '160689')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '160689')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.chest_findings = o.value_text
 ;
 
@@ -544,7 +572,8 @@ set t.cardiac = i.ret;
 
 -- UPDATE temp_covid_visit SET cardiac_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163046');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163046')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163046')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.cardiac_findings = o.value_text
 ;
 
@@ -560,7 +589,8 @@ set t.abdominal = i.ret;
 
 -- UPDATE temp_covid_visit SET abdominal_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '160947');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '160947')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '160947')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.abdominal_findings = o.value_text
 ;
 
@@ -576,7 +606,8 @@ set t.urogenital = i.ret;
 
 -- UPDATE temp_covid_visit SET urogenital_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163047');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163047')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163047')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.urogenital_findings = o.value_text
 ;
 
@@ -592,7 +623,8 @@ set t.rectal = i.ret;
 
 -- UPDATE temp_covid_visit SET rectal_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '160961');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '160961')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '160961')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.rectal_findings = o.value_text
 ;
 
@@ -608,7 +640,8 @@ set t.musculoskeletal = i.ret;
 
 -- UPDATE temp_covid_visit SET musculoskeletal_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163048');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163048')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163048')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.musculoskeletal_findings = o.value_text
 ;
 
@@ -624,7 +657,8 @@ set t.lymph = i.ret;
 
 -- UPDATE temp_covid_visit SET lymph_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '166005');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '166005')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '166005')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.lymph_findings = o.value_text
 ;
 
@@ -640,7 +674,8 @@ set t.skin = i.ret;
 
 -- UPDATE temp_covid_visit SET skin_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '160981');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '160981')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '160981')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.skin_findings = o.value_text
 ;
 
@@ -656,7 +691,8 @@ set t.neuro = i.ret;
 
 -- UPDATE temp_covid_visit SET neuro_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163109');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163109')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163109')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.neuro_findings = o.value_text
 ;
 
@@ -673,7 +709,8 @@ set t.avpu = i.ret;
 -- other
 -- UPDATE temp_covid_visit SET other_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163042');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163045')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163045')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.heent_findings = o.value_text
 ;
 
@@ -770,7 +807,8 @@ set doxycycline = if(o.concept_id is null, null,'1' )
 -- other_medication
 -- UPDATE temp_covid_visit SET other_medication = OBS_VALUE_TEXT(encounter_id, 'PIH', 'Medication comments (text)');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('PIH', 'Medication comments (text)')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH', 'Medication comments (text)')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.other_medication = o.value_text
 ;
 
@@ -787,7 +825,8 @@ set t.supportive_care = i.ret;
 -- o2therapy value
 -- UPDATE temp_covid_visit SET o2therapy = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '165986');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping( 'CIEL', '165986')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping( 'CIEL', '165986')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.o2therapy = o.value_numeric
 ;
 
@@ -795,7 +834,8 @@ set t.o2therapy = o.value_numeric
 -- analgesic comments/description
 -- UPDATE temp_covid_visit SET analgesic_specified = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163206');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping( 'CIEL', '163206')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping( 'CIEL', '163206')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.analgesic_specified = o.value_numeric
 ;
 
@@ -877,130 +917,155 @@ set ivf_fluid = if(o.concept_id is null, null,'1' )
 ##### Lab Results 
 -- UPDATE temp_covid_visit SET hemoglobin = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '21');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '21')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '21')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.hemoglobin = o.value_numeric
 ;
 
 -- UPDATE temp_covid_visit SET hematocrit = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '1015');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '1015')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '1015')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.hematocrit = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET wbc = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '678');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '678')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '678')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.wbc = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET platelets = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '729');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '729')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '729')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.platelets = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET lymphocyte = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '952');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '952')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '952')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.lymphocyte = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET neutrophil = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '1330');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '1330')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '1330')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.neutrophil = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET crp = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '161500');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '161500')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '161500')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.crp = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET sodium = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '1132');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '1132')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '1132')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.sodium = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET potassium = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '1133');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '1133')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '1133')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.potassium = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET urea = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '857'); 
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '857')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '857')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.urea = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET creatinine = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '790');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '790')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '790')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.creatinine = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET glucose = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '887');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '887')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '887')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.temp = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET bilirubin = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '655');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '655')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '655')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.glucose = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET sgpt = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '654');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '654')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '654')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.sgpt = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET sgot = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '653');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '653')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '653')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.sgot = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET pH = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '165984');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '165984')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '165984')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.pH = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET pcO2 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '163595');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163595')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163595')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.pcO2 = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET pO2 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '163598');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163598')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163598')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.pO2 = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET tcO2 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '166002');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '166002')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '166002')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.tcO2 = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET hcO3 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '163596');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163596')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163596')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.hcO3 = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET be = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '163599');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163599')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163599')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.be = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET sO2 = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '163597');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '163597')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '163597')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.sO2 = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET lactate = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '165997');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '165997')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '165997')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.lactate = o.value_numeric
 ;
 -- clinical management plan
 -- UPDATE temp_covid_visit te SET clinical_management_plan = OBS_VALUE_TEXT(encounter_id, 'CIEL', '162749');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '162749')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '162749')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.clinical_management_plan = o.value_text
 ;
 -- nursing note
 -- UPDATE temp_covid_visit SET nursing_note = OBS_VALUE_TEXT(encounter_id, 'CIEL', '166021');
 update temp_covid_visit t 
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL', '166021')
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('CIEL', '166021')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.nursing_note = o.value_text
 ;
 -- mh referral
@@ -1014,14 +1079,17 @@ set mh_referral = if(o.concept_id is null, null,'1' )
 -- mh note
 -- UPDATE temp_covid_visit SET mh_note =  OBS_FROM_GROUP_ID_VALUE_TEXT(OBS_ID(encounter_id,'PIH','12837',0), 'CIEL', '161011');
 
+-- the latest entered group (highest obs_id)
 update temp_covid_visit t
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id
-	and o.concept_id = concept_from_mapping('PIH','12837')
-set t.mh_note_obs_group_id = o.obs_id;
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id
+	and l.concept_id = concept_from_mapping('PIH','12837')
+set t.mh_note_obs_group_id = l.obs_id;
 
+-- the latest entered note in the group
 update temp_covid_visit t
-inner join temp_covid_obs o on o.obs_group_id = t.mh_note_obs_group_id
-	and o.concept_id = concept_from_mapping('PIH','161011')
+inner join temp_covid_group_latest_obs l on l.obs_group_id = t.mh_note_obs_group_id
+	and l.concept_id = concept_from_mapping('PIH','161011')
+inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.mh_note = o.value_text
 ;
 -- Chest x-ray
