@@ -25,15 +25,23 @@ WHERE   event_type = 'LOGIN_SUCCEEDED'
 create index temp_user_loginx_login_idx on temp_user_logins(login_id);
 
 -- Update date_expired
-UPDATE temp_user_logins s inner join authentication_event_log l on s.login_id = l.login_id
+-- the first such event of the login, if it has several (P10)
+UPDATE temp_user_logins s
+inner join (select login_id, min(event_datetime) as event_datetime
+    from authentication_event_log
+    where event_type = 'LOGIN_EXPIRED'
+    group by login_id) l on s.login_id = l.login_id
     SET s.date_expired = l.event_datetime
-WHERE l.event_type = 'LOGIN_EXPIRED'
 ;
 
 -- Update date_logged_out
-UPDATE temp_user_logins s inner join authentication_event_log l on s.login_id = l.login_id
+-- the first such event of the login, if it has several (P10)
+UPDATE temp_user_logins s
+inner join (select login_id, min(event_datetime) as event_datetime
+    from authentication_event_log
+    where event_type = 'LOGOUT_SUCCEEDED'
+    group by login_id) l on s.login_id = l.login_id
     SET s.date_logged_out = l.event_datetime
-WHERE l.event_type = 'LOGOUT_SUCCEEDED'
 ;
 
 -- Calculate active_duration_minutes
