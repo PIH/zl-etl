@@ -96,25 +96,35 @@ UPDATE oncology_intake SET referal = obs_value_coded_list(encounter_id,'PIH','74
 
 UPDATE oncology_intake SET psych_referral= obs_value_coded_as_boolean(encounter_id,'PIH','5490');
 
--- smoking
-UPDATE oncology_intake oi INNER JOIN obs o 
+-- latest entered obs (highest obs_id) per encounter and concept, for the updates below
+DROP TEMPORARY TABLE IF EXISTS temp_onc_obs_latest;
+CREATE TEMPORARY TABLE temp_onc_obs_latest
+SELECT o.encounter_id, o.concept_id, max(o.obs_id) obs_id
+FROM oncology_intake oi INNER JOIN obs o
 ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','2545')
 AND o.voided =0
+GROUP BY o.encounter_id, o.concept_id;
+CREATE INDEX temp_onc_obs_latest_ec ON temp_onc_obs_latest(encounter_id, concept_id);
+
+-- smoking
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','2545')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET smoking= value_coded_name(o.obs_id,'en');
 
 -- alcohol
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','1552')
-AND o.voided =0
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','1552')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET alcohol= value_coded_name(o.obs_id,'en');
 
 -- drugs
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','2546')
-AND o.voided =0
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','2546')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET drugs= value_coded_name(o.obs_id,'en');
 
 -- hiv_test_performed
@@ -127,42 +137,42 @@ UPDATE oncology_intake SET hiv_test= obs_value_coded_as_boolean(encounter_id,'PI
 
 
 -- hiv_test_date
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','1837')
-AND o.voided =0
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','1837')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET hiv_test_date= cast(value_datetime AS date) ;
 
 -- hiv_test_result
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','2169')
-AND o.voided =0
-SET hiv_test_result= value_coded_name(obs_id,'en') ;
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','2169')
+INNER JOIN obs o ON o.obs_id = l.obs_id
+SET hiv_test_result= value_coded_name(o.obs_id,'en') ;
 
 
 
 -- disposition
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','8620')
-AND o.voided =0
-SET disposition= value_coded_name(obs_id,'en') ;
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','8620')
+INNER JOIN obs o ON o.obs_id = l.obs_id
+SET disposition= value_coded_name(o.obs_id,'en') ;
 
 
 -- comment
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id =  concept_from_mapping('PIH','10578')
-AND o.voided =0
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','10578')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET comment= value_text ;
 
 
 -- return_visit_date
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','5096')
-AND o.voided =0
+UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = concept_from_mapping('PIH','5096')
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET next_visit_date= cast(value_datetime AS date);
 
 -- SELECT concept_from_mapping('PIH','10584') -- zldsi 2995
