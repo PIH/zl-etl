@@ -241,8 +241,18 @@ SET t.units = cu.units;
 UPDATE temp_labresults t
 set reason_not_performed = concept_name(reason_not_performed_concept_id, @locale);
 
+-- each encounter's latest entered result date obs (highest obs_id), so the UPDATE matches one row (P10)
+drop temporary table if exists temp_lab_result_date;
+create temporary table temp_lab_result_date (encounter_id int, obs_id int, index (encounter_id))
+select o.encounter_id, max(o.obs_id) as obs_id
+from obs o
+inner join temp_lab_encounter e on e.encounter_id = o.encounter_id
+where o.voided = 0 and o.concept_id = @result_date
+group by o.encounter_id;
+
 update temp_labresults t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided = 0 and o.concept_id = @result_date
+inner join temp_lab_result_date l on l.encounter_id = t.encounter_id
+inner join obs o on o.obs_id = l.obs_id
 set results_date = o.value_datetime,
 	results_entry_date = o.date_created;
 
