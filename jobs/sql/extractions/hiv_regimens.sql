@@ -211,7 +211,7 @@ set drug_category =
 -- ptme or prophylaxis column
 update temp_HIV_regimens t
 set ptme_or_prophylaxis =
-  CASE WHEN drug_category in ('PMTCT','Prophylaxis') THEN '1' else '0' END;
+  CASE WHEN drug_category in ('PMTCT','HIV Prophylaxis','TB Prophylaxis') THEN '1' else '0' END;
   
 -- art start date: the patient's first HIV order (OrderReasonStartDate(patient_id, 'CIEL','138405')), one grouped pass
 drop temporary table if exists temp_regimen_art_start;
