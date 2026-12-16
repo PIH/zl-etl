@@ -166,7 +166,7 @@ set drug_category =
 -- ptme or prophylaxis column
 update temp_HIV_regimens t
 set ptme_or_prophylaxis =
-  CASE WHEN drug_category in ('PMTCT','Prophylaxis') THEN '1' else '0' END;
+  CASE WHEN drug_category in ('PMTCT','HIV Prophylaxis','TB Prophylaxis') THEN '1' else '0' END;
   
 -- art start date
 update temp_HIV_regimens 
