@@ -25,7 +25,7 @@ has_birthplan                   BIT,
 is_active_on_art                BIT,
 pmtct_enrollment_date           DATE,
 transfer_status                 BIT,
-cd4_count_assessed_obs          FLOAT,
+cd4_count_assessed_obs          INT,
 cd4_count_assessed              DOUBLE,
 health_facility                 VARCHAR(255),
 post_test_counseling_date_latest_obs INT,
@@ -100,7 +100,7 @@ UPDATE temp_pmtct_pregnancy SET age_at_pregnancy_cat =  CASE
                                                     WHEN age_at_pregnancy BETWEEN 35 AND 39 THEN "Group 5"
                                                     WHEN age_at_pregnancy BETWEEN 40 AND 44 THEN "Group 6"
                                                     WHEN age_at_pregnancy BETWEEN 45 AND 49 THEN "Group 7"
-                                                    WHEN age_at_pregnancy > 50 THEN "Group 7"
+                                                    WHEN age_at_pregnancy >= 50 THEN "Group 7"
                                                     WHEN age_at_pregnancy IS NULL THEN "Group 10"
                                                     END;
  
