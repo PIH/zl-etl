@@ -53,15 +53,21 @@ WHERE e.voided = 0 AND e.encounter_type = @delivery_encounter_type;
 create index temp_mch_birth_encounter_ei on temp_mch_birth_encounter(encounter_id);
 create index temp_mch_birth_encounter_pi on temp_mch_birth_encounter(patient_id);
 
--- emr id once per patient
-DROP TEMPORARY TABLE IF EXISTS temp_mch_birth_emrids;
-CREATE TEMPORARY TABLE temp_mch_birth_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
-INSERT INTO temp_mch_birth_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_mch_birth_encounter;
-UPDATE temp_mch_birth_emrids SET emr_id = zlemr(patient_id);
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_mch_birth_emrids;
+create temporary table temp_mch_birth_emrids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_birth_emrids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_birth_encounter) t;
 
-update temp_mch_birth_encounter t
-inner join temp_mch_birth_emrids i on i.patient_id = t.patient_id
-set t.emr_id = i.emr_id;
+update temp_mch_birth_encounter x
+inner join temp_mch_birth_emrids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.emr_id = i.identifier;
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
