@@ -1114,7 +1114,8 @@ CREATE TEMPORARY TABLE temp_art_orders
 INSERT INTO temp_art_orders (patient_id, order_id, date_activated, date_created, concept_id, date_stopped, voided)
 SELECT o.patient_id, o.order_id, o.date_activated, o.date_created, o.concept_id, o.date_stopped, o.voided
 FROM orders o
-WHERE o.order_reason = @ART_order_reason;
+WHERE o.order_reason = @ART_order_reason
+AND o.voided = 0;
 
 INSERT INTO temp_hiv_art (patient_id)
 	SELECT DISTINCT patient_id FROM temp_art_orders
