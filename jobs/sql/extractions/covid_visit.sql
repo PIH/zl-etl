@@ -141,6 +141,8 @@ CREATE TEMPORARY TABLE temp_covid_visit
 );
 
 -- insert into temp_covid_visit
+set @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+set @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
 INSERT INTO temp_covid_visit
 (
 	encounter_id,
@@ -163,7 +165,7 @@ FROM
 	encounter
 WHERE
 	voided = 0
-	AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'))
+	AND encounter_type IN (@et_covid_admission, @et_covid_progress)
 ;
 
 DROP TEMPORARY TABLE IF EXISTS temp_covid_obs;
