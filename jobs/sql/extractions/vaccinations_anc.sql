@@ -92,7 +92,10 @@ from obs o,
 where o.concept_id = c.concept_id
   and o.value_coded = a.concept_id
   and c.uuid = '2dc6c690-a5fe-4cc4-97cc-32c70200a2eb' # Vaccinations
-  and o.voided = 0;
+  and o.voided = 0
+-- of two obs of a question in one group, the latest entered (highest obs_id) is kept
+order by o.obs_id
+ON DUPLICATE KEY UPDATE encounter_id = o.encounter_id, vaccine = a.uuid;
 
 insert into temp_vaccinations (obs_group_id, dose_number)
 select o.obs_group_id, o.value_numeric
@@ -101,6 +104,7 @@ from obs o,
 where o.concept_id = c.concept_id
   and c.uuid = 'ef6b45b4-525e-4d74-bf81-a65a41f3feb9' # Vaccination Sequence Number
   and o.voided = 0
+order by o.obs_id
 ON DUPLICATE KEY UPDATE dose_number = o.value_numeric;
 
 insert into temp_vaccinations (obs_group_id, vaccine_date)
@@ -110,6 +114,7 @@ from obs o,
 where o.concept_id = c.concept_id
   and c.uuid = '1410AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' # Vaccine Date
   and o.voided = 0
+order by o.obs_id
 ON DUPLICATE KEY UPDATE vaccine_date = o.value_datetime;
 
 ## BUILD ENCOUNTER TABLE.  THIS WILL REPRESENT THE ROWS IN THE EXPORT
