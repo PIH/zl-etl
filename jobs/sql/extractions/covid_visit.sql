@@ -1269,48 +1269,6 @@ inner join temp_covid_obs o on o.encounter_id = t.encounter_id
 	and o.value_coded = @c_pih_abdomen_us
 set abdominal_ultrasound = if(o.concept_id is null, null,'1' )
 ;
-/*
--- index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_index_asc;
-CREATE TEMPORARY TABLE temp_index_asc
-(
-			SELECT  
-            patient_id,
-			encounter_id,
-			index_asc
-FROM (SELECT  
-             @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-             encounter_id,
-             patient_id,
-			 @u:= patient_id
-            FROM temp_covid_visit,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_id ASC
-        ) index_ascending );
-  
--- index descending
-DROP TEMPORARY TABLE IF EXISTS temp_index_desc;
-CREATE TEMPORARY TABLE temp_index_desc
-(
-			SELECT  
-            patient_id,
-			encounter_id,
-			index_desc 
-FROM (SELECT  
-             @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-             encounter_id,
-             patient_id,
-			 @u:= patient_id
-            FROM temp_covid_visit,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_id DESC
-        ) index_descending );
-       
-create index temp_index_asc_ei on temp_index_asc(encounter_id);
-create index temp_index_desc_ei on temp_index_desc(encounter_id);
-*/
 -- EMR ids once per patient
 DROP TEMPORARY TABLE IF EXISTS temp_covid_visit_emrids;
 CREATE TEMPORARY TABLE temp_covid_visit_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
@@ -1440,8 +1398,4 @@ SELECT
         index_desc
 FROM temp_covid_visit tcv
 INNER JOIN temp_covid_visit_emrids ids ON ids.patient_id = tcv.patient_id
--- index ascending
--- LEFT JOIN temp_index_asc on tcv.encounter_id = temp_index_asc.encounter_id
--- index descending
--- LEFT JOIN temp_index_desc on tcv.encounter_id = temp_index_desc.encounter_id
 order by tcv.patient_id, tcv.encounter_id ASC;
