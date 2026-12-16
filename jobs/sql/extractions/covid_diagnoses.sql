@@ -107,6 +107,7 @@ CREATE TEMPORARY TABLE temp_covid_diagnosis
 -- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
 SET @diagnosis = CONCEPT_FROM_MAPPING('PIH', 'DIAGNOSIS');
 SET @diagnosis_non_coded = CONCEPT_FROM_MAPPING('PIH', 'Diagnosis or problem, non-coded');
+SET @c_pih_visit_diagnoses = CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses');
 INSERT INTO temp_covid_diagnosis
 (
   person_id,
@@ -138,7 +139,7 @@ FROM
     obs
 WHERE
     voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 ### Diagnosis confirmation
@@ -185,7 +186,7 @@ FROM
   obs
 WHERE
   voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 # Diagnosis_order
@@ -233,7 +234,7 @@ FROM
   obs
 WHERE
   voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 ##### FINAL QUERY EXECUTION
