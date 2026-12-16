@@ -207,14 +207,16 @@ SET mch_program_id =
      WHERE p.encounter_id = t.encounter_id
      ORDER BY p.date_enrolled DESC, p.patient_program_id DESC LIMIT 1);
 
--- previous history: answers in CIEL 1633 groups, one grouped pass
+-- previous history: the findings (CIEL 1628) of non-voided CIEL 1633 groups, one grouped pass
+-- (each group holds 1628 = the finding and 1729 = Yes)
 set @c_ciel_1633 = concept_from_mapping('CIEL','1633');
+set @c_ciel_1628 = concept_from_mapping('CIEL','1628');
 UPDATE temp_obgyn_visit t
 INNER JOIN
     (SELECT o.encounter_id, GROUP_CONCAT(CONCEPT_NAME(o.value_coded, 'en') ORDER BY o.obs_id SEPARATOR ' | ') AS ret
      FROM temp_obs o
-     INNER JOIN obs g ON g.obs_id = o.obs_group_id AND g.concept_id = @c_ciel_1633
-     WHERE o.value_coded <> 1
+     INNER JOIN obs g ON g.obs_id = o.obs_group_id AND g.concept_id = @c_ciel_1633 AND g.voided = 0
+     WHERE o.concept_id = @c_ciel_1628
      GROUP BY o.encounter_id) h ON h.encounter_id = t.encounter_id
 SET t.previous_history = h.ret;
 
