@@ -70,7 +70,7 @@ INSERT INTO temp_pmtct_followup_arv_date_encounter_obsid (patient_id, encounter_
 SELECT patient_id, encounter_id FROM encounter WHERE 
 encounter_type = @followup_pmtct_encounter AND voided = 0 GROUP BY encounter_id;
 SET @art_start_date_concept_id = CONCEPT_FROM_MAPPING('CIEL', '159599');
-UPDATE temp_pmtct_followup_arv_date_encounter_obsid t SET arv_date_obs_id = (SELECT obs_id FROM obs o WHERE voided = 0 AND o.encounter_id = t.encounter_id AND concept_id = @art_start_date_concept_id);
+UPDATE temp_pmtct_followup_arv_date_encounter_obsid t SET arv_date_obs_id = (SELECT obs_id FROM obs o WHERE voided = 0 AND o.encounter_id = t.encounter_id AND concept_id = @art_start_date_concept_id ORDER BY obs_id DESC LIMIT 1);
 
 DROP TEMPORARY TABLE IF EXISTS temp_pmtct_followup_encounter;
 CREATE TEMPORARY TABLE temp_pmtct_followup_encounter(
