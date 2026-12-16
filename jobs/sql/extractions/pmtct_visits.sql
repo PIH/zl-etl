@@ -33,8 +33,24 @@ CREATE TEMPORARY TABLE temp_pmtct_visit (
  index_program_desc      INT           
 );
 
-INSERT INTO temp_pmtct_visit (visit_id, encounter_id, patient_id, emr_id, date_entered, user_entered)
-SELECT visit_id, encounter_id, patient_id, ZLEMR(patient_id), date_created, USERNAME(creator) FROM encounter WHERE encounter_type IN (@initial_pmtct_encounter, @followup_pmtct_encounter) AND voided = 0;
+INSERT INTO temp_pmtct_visit (visit_id, encounter_id, patient_id, date_entered, user_entered)
+SELECT e.visit_id, e.encounter_id, e.patient_id, e.date_created, IFNULL(u.username, u.system_id)
+FROM encounter e
+LEFT OUTER JOIN users u ON u.user_id = e.creator
+WHERE e.encounter_type IN (@initial_pmtct_encounter, @followup_pmtct_encounter) AND e.voided = 0;
+
+create index temp_pmtct_visit_ei on temp_pmtct_visit(encounter_id);
+create index temp_pmtct_visit_vi on temp_pmtct_visit(visit_id);
+
+-- emr id, looked up once per patient (P6)
+DROP TEMPORARY TABLE IF EXISTS temp_pmtct_visit_emrid;
+CREATE TEMPORARY TABLE temp_pmtct_visit_emrid (patient_id INT PRIMARY KEY, emr_id VARCHAR(25));
+INSERT INTO temp_pmtct_visit_emrid (patient_id) SELECT DISTINCT patient_id FROM temp_pmtct_visit;
+UPDATE temp_pmtct_visit_emrid SET emr_id = ZLEMR(patient_id);
+
+UPDATE temp_pmtct_visit t
+INNER JOIN temp_pmtct_visit_emrid i ON i.patient_id = t.patient_id
+SET t.emr_id = i.emr_id;
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
@@ -57,17 +73,24 @@ DROP TEMPORARY TABLE IF EXISTS temp_obs_latest_answer;
 create temporary table temp_obs_latest_answer (encounter_id int, value_coded int, obs_id int, index (encounter_id, value_coded))
 select encounter_id, value_coded, max(obs_id) as obs_id from temp_obs where value_coded is not null group by encounter_id, value_coded;
 
--- visit date
-UPDATE temp_pmtct_visit t SET t.visit_date = VISIT_DATE(t.encounter_id);
+-- visit date (P6)
+UPDATE temp_pmtct_visit t
+INNER JOIN visit v ON v.visit_id = t.visit_id AND v.voided = 0
+SET t.visit_date = DATE(v.date_started);
 
--- facility where healthcare is received
- UPDATE temp_pmtct_visit t SET t.health_facility = ENCOUNTER_LOCATION_NAME(t.encounter_id);
- 
+-- facility where healthcare is received (P6)
+UPDATE temp_pmtct_visit t
+INNER JOIN encounter e ON e.encounter_id = t.encounter_id
+INNER JOIN location l ON l.location_id = e.location_id
+SET t.health_facility = l.name;
+
 -- expected delivery date
-UPDATE  temp_pmtct_visit t SET expected_delivery_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH', '5596');
+set @c_pih_5596 = concept_from_mapping('PIH','5596');
+UPDATE  temp_pmtct_visit t SET expected_delivery_date = obs_value_datetime_from_temp_using_concept_id(t.encounter_id, @c_pih_5596);
 
 -- Hiv test date
-UPDATE  temp_pmtct_visit t SET hiv_test_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH', 'HIV TEST DATE');
+set @c_pih_hiv_test_date = concept_from_mapping('PIH','HIV TEST DATE');
+UPDATE  temp_pmtct_visit t SET hiv_test_date = obs_value_datetime_from_temp_using_concept_id(t.encounter_id, @c_pih_hiv_test_date);
 
 -- contacts
 SET @relationship = CONCEPT_FROM_MAPPING('PIH', '13265');
@@ -97,6 +120,7 @@ tb_screening_date DATETIME
 
 INSERT INTO temp_pmtct_tb_visits (patient_id, encounter_id)
 SELECT patient_id, encounter_id FROM temp_pmtct_visit;
+create index temp_pmtct_tb_visits_ei on temp_pmtct_tb_visits(encounter_id);
 
 SET @present = CONCEPT_FROM_MAPPING('PIH','11563');
 SET @fever_result_concept_id = CONCEPT_FROM_MAPPING('PIH', '11565');
@@ -215,8 +239,21 @@ inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id
 inner join temp_obs o on o.obs_id = l.obs_id
 set delivery_datetime = o.value_datetime;
 
+-- the HIV enrollment open on the encounter date (latest enrolled), from one pass over patient_program (P6)
+drop temporary table if exists temp_pmtct_visit_pp;
+create temporary table temp_pmtct_visit_pp (encounter_id int, patient_program_id int, date_enrolled datetime,
+  index (encounter_id, date_enrolled, patient_program_id));
+insert into temp_pmtct_visit_pp (encounter_id, patient_program_id, date_enrolled)
+select t.encounter_id, pp.patient_program_id, pp.date_enrolled
+from temp_pmtct_visit t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join patient_program pp on pp.patient_id = t.patient_id and pp.program_id = @hiv_program
+where date(pp.date_enrolled) <= date(e.encounter_datetime)
+and (date(pp.date_completed) >= date(e.encounter_datetime) or pp.date_completed is null);
+
 update temp_pmtct_visit t
-set hiv_program_id = patient_program_id_from_encounter(patient_id, @hiv_program, encounter_id);
+set hiv_program_id = (select p.patient_program_id from temp_pmtct_visit_pp p where p.encounter_id = t.encounter_id
+                      order by p.date_enrolled desc, p.patient_program_id desc limit 1);
 
 
 /*
@@ -270,7 +307,6 @@ UPDATE temp_pmtct_visit t SET t.index_asc = (SELECT index_asc FROM temp_pmtct_vi
 UPDATE temp_pmtct_visit t SET t.index_desc = (SELECT index_desc FROM temp_pmtct_visit_index_desc b WHERE t.visit_id = b.visit_id AND t.encounter_id = b.encounter_id);
 */
 
-create index temp_pmtct_visit_vi on temp_pmtct_visit(visit_id);
 update temp_pmtct_visit t
 inner join visit v on v.visit_id = t.visit_id
 inner join locations ls on ls.location_id = v.location_id
