@@ -89,25 +89,27 @@ inner join locations u on u.location_id = v.location_id
 set t.visit_location = u.location_name,
     t.site = u.location_name;
 
--- provider
+-- provider: as provider(): the first non-voided encounter_provider (by id) whose provider has a
+-- non-voided name, named by that person's first non-voided name
 drop temporary table if exists temp_providers;
-create temporary table temp_providers
-(
-    provider_id   int(11),
-    provider_name text
-);
-
-
-insert into temp_providers (provider_id) 
-select distinct creator from chemo_encounters;
-
-create index temp_providers_ui on temp_providers (provider_id);
-
-update temp_providers
-set provider_name = person_name_of_user(provider_id);
+create temporary table temp_providers (encounter_id int primary key, encounter_provider_id int, provider_name varchar(255));
+insert into temp_providers(encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from chemo_encounters t
+inner join encounter_provider ep on ep.encounter_id = t.encounter_id and ep.voided = 0
+inner join provider pv on pv.provider_id = ep.provider_id
+where exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+update temp_providers p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+inner join (select person_id, min(person_name_id) person_name_id from person_name
+            where voided = 0 and person_id in (select person_id from provider) group by person_id) f on f.person_id = pv.person_id
+inner join person_name pn on pn.person_name_id = f.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
 
 update chemo_encounters t
-inner join temp_providers u on u.provider_id = t.creator
+inner join temp_providers u on u.encounter_id = t.encounter_id
 set t.provider_name = u.provider_name;
 
 -- clinical observations
