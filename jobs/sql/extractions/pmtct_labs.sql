@@ -34,8 +34,8 @@ drop temporary table if exists temp_lab_obs;
 create temporary table temp_lab_obs
 select  o.obs_id , o.encounter_id ,o.person_id, o.obs_datetime ,o.concept_id, o.value_coded, o.value_numeric, o.value_text, o.date_created, o.creator from obs o
 inner join temp_lab_encounters t on t.encounter_id = o.encounter_id 
-where o.voided = 0
-and concept_class_id(o.concept_id) = @testClass;
+inner join concept c on c.concept_id = o.concept_id and c.class_id = @testClass
+where o.voided = 0;
 
 -- this creates a table with all of those obs decoded and the index_asc created
 drop temporary table if exists temp_labs_1;
@@ -79,9 +79,22 @@ update temp_labs_1 t set t.index_asc =
        and (c.test_date < t.test_date
             or (c.test_date = t.test_date and c.obs_id < t.obs_id))) + 1;
 
--- this updates the result date (if it exists)
-update temp_labs_1 t 
-set test_result_date = obs_value_datetime(encounter_id,'PIH','3267' );
+-- this updates the result date (if it exists): the latest entered result date obs of the encounter,
+-- picked from one copy of those obs (P6)
+set @c_pih_3267 = concept_from_mapping('PIH','3267');
+drop temporary table if exists temp_lab_result_date_obs;
+create temporary table temp_lab_result_date_obs (encounter_id int, obs_id int, date_created datetime, value_datetime datetime,
+  index (encounter_id, date_created, obs_id))
+select o.encounter_id, o.obs_id, o.date_created, o.value_datetime
+from obs o
+inner join (select distinct encounter_id from temp_lab_encounters) e on e.encounter_id = o.encounter_id
+where o.voided = 0
+and o.concept_id = @c_pih_3267;
+
+create index temp_labs_1_ei on temp_labs_1(encounter_id);
+update temp_labs_1 t
+set test_result_date = (select d.value_datetime from temp_lab_result_date_obs d where d.encounter_id = t.encounter_id
+                        order by d.date_created desc, d.obs_id desc limit 1);
 
 -- this creates a new table with the index desc added
 drop temporary table if exists temp_labs_2;
@@ -104,16 +117,24 @@ t.index_asc
 from temp_labs_1 t
 order by patient_id asc, test_date desc, obs_id desc;
 
+-- emr id looked up once per patient (P6)
+drop temporary table if exists temp_labs_emrid;
+create temporary table temp_labs_emrid (patient_id int primary key, emr_id varchar(255));
+insert into temp_labs_emrid (patient_id) select distinct patient_id from temp_labs_2;
+update temp_labs_emrid set emr_id = zlemr(patient_id);
+
 -- final output
 select 
-zlemr(patient_id),
-test_date,
-test_result_date,
-test_type,
-test_result,
-date_created as date_entered,
-username(creator) as user_entered,
-index_asc,
-index_desc
-from temp_labs_2
-order by patient_id asc, index_asc asc;
+i.emr_id as "zlemr(patient_id)",
+t.test_date,
+t.test_result_date,
+t.test_type,
+t.test_result,
+t.date_created as date_entered,
+ifnull(u.username, u.system_id) as user_entered,
+t.index_asc,
+t.index_desc
+from temp_labs_2 t
+left outer join temp_labs_emrid i on i.patient_id = t.patient_id
+left outer join users u on u.user_id = t.creator
+order by t.patient_id asc, t.index_asc asc;
