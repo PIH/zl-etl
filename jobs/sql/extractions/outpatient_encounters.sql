@@ -51,7 +51,7 @@ inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
 
--- user entered, looked up once per user
+-- user entered, picked once per user
 drop temporary table if exists temp_outpatient_users;
 create temporary table temp_outpatient_users
 (
@@ -60,14 +60,35 @@ create temporary table temp_outpatient_users
 );
 insert into temp_outpatient_users (user_id)
 select distinct creator from temp_encounter where creator is not null;
-update temp_outpatient_users set user_name = person_name_of_user(user_id);
+-- user names as person_name_of_user(): candidate names copied once, then picked per user in its order
+drop temporary table if exists temp_outpatient_user_names;
+create temporary table temp_outpatient_user_names
+(
+ user_id        int(11),
+ person_name_id int(11),
+ preferred      tinyint(1),
+ date_created   datetime,
+ given_name     varchar(50),
+ family_name    varchar(50),
+ index temp_outpatient_user_names_u (user_id)
+);
+insert into temp_outpatient_user_names
+select u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0
+where u.user_id in (select user_id from temp_outpatient_users);
+
+update temp_outpatient_users t
+set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_outpatient_user_names n
+                   where n.user_id = t.user_id
+                   order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 create index temp_encounter_c on temp_encounter(creator);
 UPDATE temp_encounter t
 INNER JOIN temp_outpatient_users u ON u.user_id = t.creator
 SET t.user_entered = u.user_name;
 
--- emr id, looked up once per patient
+-- emr id, picked once per patient
 drop temporary table if exists temp_outpatient_emrids;
 create temporary table temp_outpatient_emrids
 (
@@ -76,7 +97,31 @@ create temporary table temp_outpatient_emrids
 );
 insert into temp_outpatient_emrids (patient_id)
 select distinct patient_id from temp_encounter;
-update temp_outpatient_emrids set emr_id = patient_identifier(patient_id, 'ZL EMR ID');
+set @emr_id_type_id = (select patient_identifier_type_id from patient_identifier_type
+    where name = 'ZL EMR ID' or uuid = 'ZL EMR ID' order by patient_identifier_type_id limit 1);
+-- candidate identifiers of the job's patients, picked per patient below in patient_identifier()'s /
+-- dosid()'s own order (P6: one read of patient_identifier, then picks from an indexed temp table)
+drop temporary table if exists temp_outpatient_ids;
+create temporary table temp_outpatient_ids
+(
+ patient_identifier_id int(11) primary key,
+ patient_id            int(11),
+ identifier_type       int(11),
+ identifier            varchar(50),
+ preferred             tinyint(1),
+ date_created          datetime,
+ index temp_outpatient_ids_pt (patient_id, identifier_type)
+);
+insert into temp_outpatient_ids
+select i.patient_identifier_id, i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join temp_outpatient_emrids pts on pts.patient_id = i.patient_id
+where i.voided = 0
+and i.identifier_type in (@emr_id_type_id);
+
+-- as patient_identifier()
+update temp_outpatient_emrids t set t.emr_id = (select i.identifier from temp_outpatient_ids i where i.patient_id = t.patient_id and i.identifier_type = @emr_id_type_id
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 UPDATE temp_encounter t
 INNER JOIN temp_outpatient_emrids i ON i.patient_id = t.patient_id
