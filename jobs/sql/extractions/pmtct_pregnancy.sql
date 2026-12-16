@@ -265,50 +265,6 @@ UPDATE temp_pmtct_pregnancy t
 INNER JOIN temp_pmtct_preg_obs o ON o.obs_id = t.hiv_known_before_current_pregnancy_latest_obs
 SET t.hiv_known_before_current_pregnancy = CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END;
 
-/*
-## indexes
-## This is based on the date when the pregnancy per woman is reported
--- index asc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_asc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_asc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date ASC
-        ) index_ascending );
-
--- index desc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_desc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_desc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date DESC
-        ) index_descending );
-
-UPDATE temp_pmtct_pregnancy t SET index_asc = (SELECT index_asc FROM temp_pmtct_pregnancy_index_asc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-UPDATE temp_pmtct_pregnancy t SET index_desc = (SELECT index_desc FROM temp_pmtct_pregnancy_index_desc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-*/
 
 ## final query
 SELECT 
