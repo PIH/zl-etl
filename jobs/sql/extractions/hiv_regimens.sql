@@ -172,28 +172,6 @@ set ptme_or_prophylaxis =
 update temp_HIV_regimens 
 set art_start_date = date(OrderReasonStartDate(patient_id, 'CIEL','138405'));
   
--- INH start, end dates
--- The following 3 statements update the temp table with INH start dates and completion dates.
--- the primary course, or if there is no data about which course it is, the first course is used 
-drop temporary table if exists temp_inh_orders;
-create temporary table temp_inh_orders 
-select DISTINCT t.patient_id, o.obs_id, o.value_coded, os.order_id ,os.date_activated , os.date_stopped from patient t
-inner join orders os on os.voided =0 and os.concept_id = concept_from_mapping('CIEL','78280') and os.patient_id = t.patient_id 
-inner join encounter e on e.encounter_id = os.encounter_id and e.voided = 0
-left outer join obs o on o.encounter_id  = e.encounter_id and o.voided = 0 and o.concept_id = concept_from_mapping('PIH','13786')
-;
-
--- choose the earliest INH order, not including those tagged as the secondary course
-drop temporary table if exists temp_inh_orders2;
-create temporary table temp_inh_orders2 
-select * from (
-	select * from temp_inh_orders t2
-	where t2.value_coded is null or t2.value_coded  <> concept_from_mapping('PIH','7535')
-	order by t2.date_activated , t2.date_stopped 
-) t
-group by patient_id  
-;
-
 -- indexes by patient/category
 -- The ascending/descending indexes are calculated ordering on start date
 -- new temp tables are used to build them and then joined into the main temp table. 
