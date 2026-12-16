@@ -79,11 +79,30 @@ encounter_id        int(11),
 encounter_datetime  datetime,
 other_details       text);
 
+-- patients with a ZL EMR ID (zlemr() not null) and unknown patients (unknown_patient() not null),
+-- each found once in one pass
+drop temporary table if exists temp_emr_id_patients;
+create temporary table temp_emr_id_patients (patient_id int(11) primary key);
+insert ignore into temp_emr_id_patients (patient_id)
+select pi.patient_id
+from patient_identifier pi
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = pi.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+and pi.voided = 0;
+
+drop temporary table if exists temp_unknown_patients;
+create temporary table temp_unknown_patients (patient_id int(11) primary key);
+insert ignore into temp_unknown_patients (patient_id)
+select pa.person_id
+from person_attribute pa
+where pa.person_attribute_type_id = (select person_attribute_type_id from person_attribute_type where name = 'Unknown patient')
+and pa.voided = 0;
+
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type, other_details)
 select patient_id, date_created, creator, 'blank emr_id', concat('site: ', @sitename)
 from patient p
 where p.voided = 0
-and zlemr(p.patient_id) is null;
+and not exists (select 1 from temp_emr_id_patients x where x.patient_id = p.patient_id);
 
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type)
 select patient_id, p.date_created, p.creator, 'blank birthdate'
@@ -91,7 +110,7 @@ from patient p
 inner join person ps on ps.person_id = p.patient_id
 where p.voided = 0
 and ps.birthdate is null
-and unknown_patient(p.patient_id) is null;
+and not exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id);
 
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type)
 select patient_id, p.date_created, p.creator, 'blank gender'
@@ -99,7 +118,7 @@ from patient p
 inner join person ps on ps.person_id = p.patient_id
 where p.voided = 0
 and ps.gender is null
-and unknown_patient(p.patient_id) is null;
+and not exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id);
 
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type, other_details)
 select patient_id, p.date_created, p.creator, 'death date before birthdate',
@@ -117,7 +136,7 @@ and not exists
 	(select 1 from person_address pa
 	where pa.person_id = p.patient_id
 	and pa.voided = 0)
-and unknown_patient(p.patient_id) is null;
+and not exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id);
 
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type)
 select patient_id, p.date_created, p.creator, 'blank name'
@@ -127,7 +146,7 @@ and not exists
 	(select 1 from person_name pn
 	where pn.person_id = p.patient_id
 	and pn.voided = 0)
-and unknown_patient(p.patient_id) is null;
+and not exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id);
 
 -- kept from ZL: catches a name record that exists but is missing the given or family name
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type, other_details)
@@ -138,13 +157,13 @@ inner join person_name pn on pn.person_id = p.patient_id
 	and pn.voided = 0
 	and (nullif(trim(pn.given_name), '') is null or nullif(trim(pn.family_name), '') is null)
 where p.voided = 0
-and unknown_patient(p.patient_id) is null;
+and not exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id);
 
 insert into temp_reg (patient_id, datetime_entered, creator, warning_type)
 select patient_id, p.date_created, p.creator, 'unknown patient > 10 days'
 from patient p
 where p.voided = 0
-and unknown_patient(p.patient_id) is not null
+and exists (select 1 from temp_unknown_patients u where u.patient_id = p.patient_id)
 and datediff(now(), p.date_created) > 10;
 
 create index temp_reg_pi on temp_reg(patient_id);
@@ -288,18 +307,24 @@ and not exists
 	and pp.patient_id = e.patient_id)
 group by e.patient_id, e.encounter_type;
 
--- resolve the encounter_id first, then join on it by primary key
+-- resolve the encounter_id first (lowest id at the first datetime, in one grouped pass), then join on it by primary key
 alter table temp_hiv_no_enrollment add column encounter_id int(11);
+create index temp_hiv_no_enrollment_pe on temp_hiv_no_enrollment(patient_id, encounter_type);
 
-update temp_hiv_no_enrollment t
-set t.encounter_id =
-	(select e2.encounter_id from encounter e2
-	where e2.patient_id = t.patient_id
+drop temporary table if exists temp_hiv_no_enrollment_enc;
+create temporary table temp_hiv_no_enrollment_enc
+select t.patient_id, t.encounter_type, min(e2.encounter_id) as encounter_id
+from temp_hiv_no_enrollment t
+inner join encounter e2 on e2.patient_id = t.patient_id
 	and e2.encounter_type = t.encounter_type
 	and e2.encounter_datetime = t.first_datetime
 	and e2.voided = 0
-	order by e2.encounter_id asc
-	limit 1);
+group by t.patient_id, t.encounter_type;
+create index temp_hiv_no_enrollment_enc_pe on temp_hiv_no_enrollment_enc(patient_id, encounter_type);
+
+update temp_hiv_no_enrollment t
+inner join temp_hiv_no_enrollment_enc x on x.patient_id = t.patient_id and x.encounter_type = t.encounter_type
+set t.encounter_id = x.encounter_id;
 
 insert into temp_warnings (warning_type, event_type, patient_id, encounter_id, encounter_datetime, datetime_entered, creator)
 select
@@ -329,18 +354,24 @@ and not exists
 	and o.patient_id = e.patient_id)
 group by e.patient_id;
 
--- resolve the encounter_id first, then join on it by primary key
+-- resolve the encounter_id first (lowest id at the first datetime, in one grouped pass), then join on it by primary key
 alter table temp_hiv_disp_no_orders add column encounter_id int(11);
+create index temp_hiv_disp_no_orders_pi on temp_hiv_disp_no_orders(patient_id);
 
-update temp_hiv_disp_no_orders t
-set t.encounter_id =
-	(select e2.encounter_id from encounter e2
-	where e2.patient_id = t.patient_id
+drop temporary table if exists temp_hiv_disp_no_orders_enc;
+create temporary table temp_hiv_disp_no_orders_enc
+select t.patient_id, min(e2.encounter_id) as encounter_id
+from temp_hiv_disp_no_orders t
+inner join encounter e2 on e2.patient_id = t.patient_id
 	and e2.encounter_type = @hiv_dispensing
 	and e2.encounter_datetime = t.first_datetime
 	and e2.voided = 0
-	order by e2.encounter_id asc
-	limit 1);
+group by t.patient_id;
+create index temp_hiv_disp_no_orders_enc_pi on temp_hiv_disp_no_orders_enc(patient_id);
+
+update temp_hiv_disp_no_orders t
+inner join temp_hiv_disp_no_orders_enc x on x.patient_id = t.patient_id
+set t.encounter_id = x.encounter_id;
 
 insert into temp_warnings (warning_type, event_type, patient_id, encounter_id, encounter_datetime, datetime_entered, creator)
 select 'HIV dispensing without any prescriptions', et.name, e.patient_id, e.encounter_id, e.encounter_datetime, e.date_created, e.creator
@@ -359,9 +390,20 @@ where not exists
 	and p.voided = 0);
 
 -- ------------------------ common fields
--- emr_id
+-- emr_id, looked up once per patient
+create index temp_warnings_pi on temp_warnings(patient_id);
+drop temporary table if exists temp_warning_patients;
+create temporary table temp_warning_patients
+(patient_id int(11) primary key,
+emr_id      varchar(50),
+emr_location_id int(11));
+insert into temp_warning_patients (patient_id)
+select distinct patient_id from temp_warnings where patient_id is not null;
+update temp_warning_patients set emr_id = zlemr(patient_id);
+
 update temp_warnings t
-set emr_id = zlemr(t.patient_id)
+inner join temp_warning_patients p on p.patient_id = t.patient_id
+set t.emr_id = p.emr_id
 where t.warning_type <> 'blank emr_id';
 
 -- visit details
@@ -373,9 +415,19 @@ set t.visit_id = v.visit_id,
 	t.visit_date_stopped = v.date_stopped
 where t.encounter_id is not null;
 
--- user entered from creator
+-- user entered from creator, looked up once per user
+drop temporary table if exists temp_warning_users;
+create temporary table temp_warning_users
+(user_id  int(11) primary key,
+user_name text);
+insert into temp_warning_users (user_id)
+select distinct creator from temp_warnings where creator is not null;
+update temp_warning_users set user_name = person_name_of_user(user_id);
+
+create index temp_warnings_c on temp_warnings(creator);
 update temp_warnings t
-set user_entered = person_name_of_user(creator);
+inner join temp_warning_users u on u.user_id = t.creator
+set t.user_entered = u.user_name;
 
 -- location: encounter location, then visit location, then program enrollment location
 update temp_warnings t
@@ -385,15 +437,21 @@ left join patient_program pp on pp.patient_program_id = t.patient_program_id
 set t.location_id = coalesce(e.location_id, v.location_id, pp.location_id);
 
 -- fallback for patient-level warnings with no encounter, visit or program: location of the patient's ZL EMR ID
-update temp_warnings t
-set t.location_id =
+-- (picked once per patient, as in P4's After form)
+set @zl_emr_id_type = (select patient_identifier_type_id from patient_identifier_type where name = 'ZL EMR ID'
+	order by patient_identifier_type_id limit 1);
+update temp_warning_patients p
+set p.emr_location_id =
 	(select pi.location_id from patient_identifier pi
-	inner join patient_identifier_type pit on pit.patient_identifier_type_id = pi.identifier_type
-		and pit.name = 'ZL EMR ID'
-	where pi.patient_id = t.patient_id
+	where pi.patient_id = p.patient_id
+	and pi.identifier_type = @zl_emr_id_type
 	and pi.voided = 0
 	order by pi.preferred desc, pi.date_created asc, pi.patient_identifier_id asc
-	limit 1)
+	limit 1);
+
+update temp_warnings t
+inner join temp_warning_patients p on p.patient_id = t.patient_id
+set t.location_id = p.emr_location_id
 where t.location_id is null;
 
 -- location name, and parent location using the same logic as encounter_parent_location_name()
