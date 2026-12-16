@@ -92,7 +92,10 @@ from obs o,
 where o.concept_id = c.concept_id
   and o.value_coded = a.concept_id
   and c.uuid = '2dc6c690-a5fe-4cc4-97cc-32c70200a2eb' # Vaccinations
-  and o.voided = 0;
+  and o.voided = 0
+-- of two obs of a question in one group, the latest entered (highest obs_id) is kept
+order by o.obs_id
+ON DUPLICATE KEY UPDATE encounter_id = o.encounter_id, vaccine = a.uuid;
 
 insert into temp_vaccinations (obs_group_id, dose_number)
 select o.obs_group_id, o.value_numeric
@@ -101,6 +104,7 @@ from obs o,
 where o.concept_id = c.concept_id
   and c.uuid = 'ef6b45b4-525e-4d74-bf81-a65a41f3feb9' # Vaccination Sequence Number
   and o.voided = 0
+order by o.obs_id
 ON DUPLICATE KEY UPDATE dose_number = o.value_numeric;
 
 insert into temp_vaccinations (obs_group_id, vaccine_date)
@@ -110,9 +114,15 @@ from obs o,
 where o.concept_id = c.concept_id
   and c.uuid = '1410AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' # Vaccine Date
   and o.voided = 0
+order by o.obs_id
 ON DUPLICATE KEY UPDATE vaccine_date = o.value_datetime;
 
 ## BUILD ENCOUNTER TABLE.  THIS WILL REPRESENT THE ROWS IN THE EXPORT
+
+drop temporary table if exists temp_vaccination_encounters;
+create temporary table temp_vaccination_encounters (encounter_id int primary key);
+insert into temp_vaccination_encounters (encounter_id)
+select distinct encounter_id from temp_vaccinations where encounter_id is not null;
 
 drop temporary table if exists temp_encounter;
 create temporary table temp_encounter
@@ -160,14 +170,29 @@ SELECT e.encounter_id,
        e.visit_id,
        CONCAT(pn.given_name, ' ', pn.family_name),
        e.date_created,
-       username(e.creator)
+       ifnull(u.username, u.system_id)
 FROM temp_patient p
          INNER JOIN encounter e ON p.patient_id = e.patient_id
          INNER JOIN encounter_type et on e.encounter_type = et.encounter_type_id
          INNER JOIN location el ON e.location_id = el.location_id
-         INNER JOIN encounter_provider ep ON ep.encounter_id = e.encounter_id and ep.voided = 0
+         -- one provider per encounter, as provider() picks it: the first non-voided encounter provider that has a
+         -- non-voided name, named by that person's first non-voided name
+         INNER JOIN (select ep2.encounter_id, min(ep2.encounter_provider_id) as encounter_provider_id
+                     from encounter_provider ep2
+                     inner join provider pv2 on pv2.provider_id = ep2.provider_id
+                     where ep2.voided = 0
+                       and ep2.encounter_id in (select encounter_id from temp_vaccination_encounters)
+                       and exists (select 1 from person_name pn2 where pn2.person_id = pv2.person_id and pn2.voided = 0)
+                     group by ep2.encounter_id) fp ON fp.encounter_id = e.encounter_id
+         INNER JOIN encounter_provider ep ON ep.encounter_provider_id = fp.encounter_provider_id
          INNER JOIN provider pv ON pv.provider_id = ep.provider_id
-         INNER JOIN person_name pn ON pn.person_id = pv.person_id and pn.voided = 0
+         INNER JOIN (select pn3.person_id, min(pn3.person_name_id) as person_name_id
+                     from person_name pn3
+                     inner join (select distinct person_id from provider) pp3 on pp3.person_id = pn3.person_id
+                     where pn3.voided = 0
+                     group by pn3.person_id) fn ON fn.person_id = pv.person_id
+         INNER JOIN person_name pn ON pn.person_name_id = fn.person_name_id
+         LEFT OUTER JOIN users u ON u.user_id = e.creator
 WHERE e.voided = 0
   AND e.encounter_id in (select encounter_id from temp_vaccinations)
   AND et.name in (
@@ -185,6 +210,8 @@ update temp_encounter t
 inner join encounter e on e.encounter_id = t.encounter_id
 inner join locations l on l.location_id = e.location_id
 set t.site = l.site;
+
+create index temp_encounter_vi on temp_encounter(visit_id);
 
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
