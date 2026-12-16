@@ -157,13 +157,14 @@ create temporary table temp_encounter
     tetanus_booster_2  datetime
 );
 insert into temp_encounter (encounter_id, patient_id, encounter_datetime, encounter_location, encounter_type, visit_id, provider, date_entered, user_entered)
-SELECT e.encounter_id,
+-- one row per encounter: several providers or provider names gave duplicate keys; provider() picks one
+SELECT DISTINCT e.encounter_id,
        e.patient_id,
        e.encounter_datetime,
        el.name,
        et.name,
        e.visit_id,
-       CONCAT(pn.given_name, ' ', pn.family_name),
+       provider(e.encounter_id),
        e.date_created,
        username(e.creator)
 FROM temp_patient p
