@@ -447,21 +447,21 @@ SET tp.encounter_id = o.encounter_id;
 
 set @c_pih_first_name = concept_from_mapping('PIH','FIRST NAME');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = @c_pih_first_name
+WHERE concept_id = @c_pih_first_name AND voided = 0
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_firstname = value_text;
 
 set @c_pih_last_name = concept_from_mapping('PIH','LAST NAME');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = @c_pih_last_name
+WHERE concept_id = @c_pih_last_name AND voided = 0
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_lastname = value_text;
 
 set @c_pih_relationship_of_relative_to_patient = concept_from_mapping('PIH','RELATIONSHIP OF RELATIVE TO PATIENT');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = @c_pih_relationship_of_relative_to_patient
+WHERE concept_id = @c_pih_relationship_of_relative_to_patient AND voided = 0
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_relationship = CONCEPT_NAME(value_coded, 'en');
