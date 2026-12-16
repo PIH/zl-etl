@@ -84,6 +84,7 @@ select r2.relationship_id, r2.person_b, r2.person_a, r2.date_created
 from relationship r2
 inner join person p on p.person_id = r2.person_a and gender = 'F'
 where r2.person_b in (select patient_id from temp_patient)
+and r2.voided = 0
 and r2.relationship in (@parent_id, @mother_id)
 and end_date is null;
 
