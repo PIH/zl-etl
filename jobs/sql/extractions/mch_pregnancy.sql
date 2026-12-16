@@ -57,6 +57,9 @@ CREATE TEMPORARY TABLE temp_mch_pregnancy(
     delivery_location_plan          VARCHAR(15)
 );
 
+set @c_pih_type_of_hum_visit = concept_from_mapping('PIH', 'Type of HUM visit');
+set @c_pih_anc_visit = concept_from_mapping('PIH', 'ANC VISIT');
+
 -- Return latest encounters for antenatal visit
 -- pregnancy_id numbers the rows 1..n (auto increment), in the order of the insert: encounter_id, then obs_id
 INSERT INTO temp_mch_pregnancy (encounter_id, patient_id, emr_id)
@@ -73,71 +76,145 @@ INNER JOIN (
     WHERE encounter_type = @mch_encounter AND voided = 0
     GROUP BY patient_id
 ) latest ON latest.encounter_id = o.encounter_id
-WHERE o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of HUM visit')
+WHERE o.concept_id = @c_pih_type_of_hum_visit
   AND o.voided = 0
-  AND o.value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT')
+  AND o.value_coded = @c_pih_anc_visit
 ORDER BY o.encounter_id, o.obs_id;
 
 CREATE INDEX temp_mch_pregnancy_eid ON temp_mch_pregnancy(encounter_id);
 CREATE INDEX temp_mch_pregnancy_pid ON temp_mch_pregnancy(patient_id);
 
-UPDATE temp_mch_pregnancy t 
-SET mch_program_id = patient_program_id_from_encounter(patient_id, @mch_program, encounter_id);
+-- the MCH enrollment active on the encounter date, as patient_program_id_from_encounter() picks it:
+-- candidate enrollments once, then the latest enrolled per encounter
+DROP TEMPORARY TABLE IF EXISTS temp_mch_pregnancy_programs;
+CREATE TEMPORARY TABLE temp_mch_pregnancy_programs
+SELECT DISTINCT t.encounter_id, pp.patient_program_id, pp.date_enrolled
+FROM temp_mch_pregnancy t
+INNER JOIN encounter e ON e.encounter_id = t.encounter_id
+INNER JOIN patient_program pp ON pp.patient_id = t.patient_id
+    AND pp.program_id = @mch_program
+    AND date(pp.date_enrolled) <= date(e.encounter_datetime)
+    AND (date(pp.date_completed) >= date(e.encounter_datetime) or pp.date_completed is null);
+CREATE INDEX temp_mch_pregnancy_programs_ei ON temp_mch_pregnancy_programs(encounter_id, date_enrolled, patient_program_id);
 
+UPDATE temp_mch_pregnancy t
+SET mch_program_id =
+    (SELECT p.patient_program_id FROM temp_mch_pregnancy_programs p
+     WHERE p.encounter_id = t.encounter_id
+     ORDER BY p.date_enrolled DESC, p.patient_program_id DESC LIMIT 1);
 
 UPDATE  temp_mch_pregnancy t inner join encounter e on t.encounter_id = e.encounter_id
-    SET     t.encounter_date = date(e.encounter_datetime), t.date_entered = e.date_created, t.user_entered = username(e.creator);
+    left outer join users u on u.user_id = e.creator
+    SET     t.encounter_date = date(e.encounter_datetime), t.date_entered = e.date_created, t.user_entered = ifnull(u.username, u.system_id);
 
-UPDATE temp_mch_pregnancy t SET gravidity = OBS_VALUE_NUMERIC(encounter_id, 'PIH', 'GRAVIDITY');
+-- the obs of these encounters, read once
+DROP TEMPORARY TABLE IF EXISTS temp_obs;
+CREATE TEMPORARY TABLE temp_obs
+SELECT o.obs_id, o.voided, o.obs_group_id, o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric,
+       o.value_text, o.value_datetime, o.comments, o.date_created, o.obs_datetime
+FROM obs o
+INNER JOIN (SELECT DISTINCT encounter_id FROM temp_mch_pregnancy) t ON t.encounter_id = o.encounter_id
+WHERE o.voided = 0;
 
-UPDATE temp_mch_pregnancy t SET parity = OBS_VALUE_NUMERIC(encounter_id, 'PIH', 'PARITY');
+CREATE INDEX temp_obs_ci1 ON temp_obs(encounter_id, concept_id);
+CREATE INDEX temp_obs_ci2 ON temp_obs(obs_group_id, concept_id);
 
-UPDATE temp_mch_pregnancy t SET num_abortions = OBS_VALUE_NUMERIC(encounter_id, 'PIH', 'NUMBER OF ABORTIONS');
+set @c_pih_gravidity = concept_from_mapping('PIH', 'GRAVIDITY');
+set @c_pih_parity = concept_from_mapping('PIH', 'PARITY');
+set @c_pih_number_of_abortions = concept_from_mapping('PIH', 'NUMBER OF ABORTIONS');
+set @c_ciel_1825 = concept_from_mapping('CIEL', '1825');
+set @c_pih_date_of_last_menstrual_period = concept_from_mapping('PIH', 'DATE OF LAST MENSTRUAL PERIOD');
+set @c_pih_estimated_date_of_confinement = concept_from_mapping('PIH', 'ESTIMATED DATE OF CONFINEMENT');
+set @c_ciel_163588 = concept_from_mapping('CIEL', '163588');
+set @c_ciel_163460 = concept_from_mapping('CIEL', '163460');
+set @c_pih_11663 = concept_from_mapping('PIH', '11663');
+set @c_ciel_161033 = concept_from_mapping('CIEL', '161033');
+set @c_pih_13262 = concept_from_mapping('PIH', '13262');
+set @c_ciel_159758 = concept_from_mapping('CIEL', '159758');
 
-UPDATE temp_mch_pregnancy t SET num_living_children = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '1825');
+UPDATE temp_mch_pregnancy t SET gravidity = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_gravidity);
 
-UPDATE temp_mch_pregnancy t SET last_period_date = OBS_VALUE_DATETIME(encounter_id, 'PIH', 'DATE OF LAST MENSTRUAL PERIOD');
+UPDATE temp_mch_pregnancy t SET parity = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_parity);
 
-UPDATE temp_mch_pregnancy t SET expected_delivery_date = OBS_VALUE_DATETIME(encounter_id, 'PIH', 'ESTIMATED DATE OF CONFINEMENT');
+UPDATE temp_mch_pregnancy t SET num_abortions = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_number_of_abortions);
+
+UPDATE temp_mch_pregnancy t SET num_living_children = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_ciel_1825);
+
+UPDATE temp_mch_pregnancy t SET last_period_date = obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_date_of_last_menstrual_period);
+
+UPDATE temp_mch_pregnancy t SET expected_delivery_date = obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_estimated_date_of_confinement);
 
 UPDATE temp_mch_pregnancy t SET calculated_gestational_age = ROUND(DATEDIFF(t.encounter_date, t.last_period_date)/7, 0);
 
 -- update temp_mch_pregnancy t set calculated_expected_delivery_date =  DATE_ADD(t.last_period_date, INTERVAL 280 DAY);
 
 # Pregnancy history construct
-UPDATE temp_mch_pregnancy t SET pregnancy_1_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',0),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_1_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',0),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_1_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',0),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_2_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',1),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_2_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',1),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_2_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',1),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_3_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',2),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_3_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',2),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_3_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',2),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_4_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',3),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_4_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',3),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_4_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',3),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_5_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',4),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_5_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',4),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_5_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',4),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_6_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',5),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_6_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',5),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_6_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',5),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_7_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',6),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_7_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',6),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_7_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',6),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_8_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',7),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_8_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',7),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_8_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',7),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_9_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',8),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_9_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',8),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_9_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',8),'CIEL','161033', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_10_birth_order = OBS_FROM_GROUP_ID_VALUE_NUMERIC(OBS_ID(t.encounter_id,'CIEL','163588',9),'CIEL','163460');
-UPDATE temp_mch_pregnancy t SET pregnancy_10_delivery_type = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',9),'PIH','11663', 'en');
-UPDATE temp_mch_pregnancy t SET pregnancy_10_outcome = OBS_FROM_GROUP_ID_VALUE_CODED_LIST(OBS_ID(t.encounter_id,'CIEL','163588',9),'CIEL','161033', 'en');
+-- each encounter's pregnancy history groups, numbered 0, 1, ... latest entered first (date_created desc, obs_id desc,
+-- as obs_id(encounter, 'CIEL','163588', n) numbers them), by counting the groups before each one
+DROP TEMPORARY TABLE IF EXISTS temp_mch_pregnancy_history;
+CREATE TEMPORARY TABLE temp_mch_pregnancy_history
+(
+    encounter_id    INT,
+    obs_id          INT,
+    date_created    DATETIME,
+    n               INT,
+    birth_order     INT,
+    delivery_type   VARCHAR(150),
+    outcome         TEXT,
+    INDEX (encounter_id, n),
+    INDEX (obs_id)
+);
+INSERT INTO temp_mch_pregnancy_history (encounter_id, obs_id, date_created)
+SELECT encounter_id, obs_id, date_created FROM temp_obs WHERE concept_id = @c_ciel_163588;
 
-UPDATE temp_mch_pregnancy t SET pmtct_club = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', '13262', 'en');
-UPDATE temp_mch_pregnancy t SET  delivery_location_plan = OBS_VALUE_CODED_LIST(t.encounter_id, 'CIEL', '159758', 'en');
+DROP TEMPORARY TABLE IF EXISTS temp_mch_pregnancy_history_order;
+CREATE TEMPORARY TABLE temp_mch_pregnancy_history_order (INDEX (encounter_id, date_created, obs_id))
+SELECT encounter_id, obs_id, date_created FROM temp_mch_pregnancy_history;
+
+UPDATE temp_mch_pregnancy_history h
+SET h.n = (SELECT count(*) FROM temp_mch_pregnancy_history_order c
+           WHERE c.encounter_id = h.encounter_id
+           AND (c.date_created > h.date_created OR (c.date_created = h.date_created AND c.obs_id > h.obs_id)));
+
+-- the group members, as obs_from_group_id_value_numeric() and obs_from_group_id_value_coded_list() read them
+UPDATE temp_mch_pregnancy_history h
+SET h.birth_order =
+        (SELECT o.value_numeric FROM temp_obs o WHERE o.obs_group_id = h.obs_id AND o.concept_id = @c_ciel_163460
+         ORDER BY o.obs_datetime DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_mch_pregnancy_history h
+SET h.delivery_type =
+        (SELECT group_concat(DISTINCT concept_name(o.value_coded, 'en') ORDER BY concept_name(o.value_coded, 'en') SEPARATOR ' | ')
+         FROM temp_obs o WHERE o.obs_group_id = h.obs_id AND o.concept_id = @c_pih_11663);
+
+UPDATE temp_mch_pregnancy_history h
+SET h.outcome =
+        (SELECT group_concat(DISTINCT concept_name(o.value_coded, 'en') ORDER BY concept_name(o.value_coded, 'en') SEPARATOR ' | ')
+         FROM temp_obs o WHERE o.obs_group_id = h.obs_id AND o.concept_id = @c_ciel_161033);
+
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 0
+SET pregnancy_1_birth_order = h.birth_order, pregnancy_1_delivery_type = h.delivery_type, pregnancy_1_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 1
+SET pregnancy_2_birth_order = h.birth_order, pregnancy_2_delivery_type = h.delivery_type, pregnancy_2_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 2
+SET pregnancy_3_birth_order = h.birth_order, pregnancy_3_delivery_type = h.delivery_type, pregnancy_3_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 3
+SET pregnancy_4_birth_order = h.birth_order, pregnancy_4_delivery_type = h.delivery_type, pregnancy_4_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 4
+SET pregnancy_5_birth_order = h.birth_order, pregnancy_5_delivery_type = h.delivery_type, pregnancy_5_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 5
+SET pregnancy_6_birth_order = h.birth_order, pregnancy_6_delivery_type = h.delivery_type, pregnancy_6_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 6
+SET pregnancy_7_birth_order = h.birth_order, pregnancy_7_delivery_type = h.delivery_type, pregnancy_7_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 7
+SET pregnancy_8_birth_order = h.birth_order, pregnancy_8_delivery_type = h.delivery_type, pregnancy_8_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 8
+SET pregnancy_9_birth_order = h.birth_order, pregnancy_9_delivery_type = h.delivery_type, pregnancy_9_outcome = h.outcome;
+UPDATE temp_mch_pregnancy t INNER JOIN temp_mch_pregnancy_history h ON h.encounter_id = t.encounter_id AND h.n = 9
+SET pregnancy_10_birth_order = h.birth_order, pregnancy_10_delivery_type = h.delivery_type, pregnancy_10_outcome = h.outcome;
+
+UPDATE temp_mch_pregnancy t SET pmtct_club = obs_value_coded_list_from_temp_using_concept_id(t.encounter_id, @c_pih_13262, 'en');
+UPDATE temp_mch_pregnancy t SET  delivery_location_plan = obs_value_coded_list_from_temp_using_concept_id(t.encounter_id, @c_ciel_159758, 'en');
 
 -- Sets visit_id from the encounter.
 update temp_mch_pregnancy t
@@ -149,6 +226,8 @@ update temp_mch_pregnancy t
 inner join encounter e on e.encounter_id = t.encounter_id
 inner join locations l on l.location_id = e.location_id
 set t.site = l.site;
+
+CREATE INDEX temp_mch_pregnancy_vi ON temp_mch_pregnancy(visit_id);
 
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
