@@ -1114,14 +1114,14 @@ set @c_ciel_887 = concept_from_mapping('CIEL','887');
 update temp_covid_visit t 
 inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = @c_ciel_887
 inner join temp_covid_obs o on o.obs_id = l.obs_id
-set t.temp = o.value_numeric
+set t.glucose = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET bilirubin = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '655');
 set @c_ciel_655 = concept_from_mapping('CIEL','655');
 update temp_covid_visit t 
 inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = @c_ciel_655
 inner join temp_covid_obs o on o.obs_id = l.obs_id
-set t.glucose = o.value_numeric
+set t.bilirubin = o.value_numeric
 ;
 -- UPDATE temp_covid_visit SET sgpt = OBS_VALUE_NUMERIC(encounter_id, 'CIEL', '654');
 set @c_ciel_654 = concept_from_mapping('CIEL','654');
