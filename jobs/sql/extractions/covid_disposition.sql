@@ -93,45 +93,6 @@ INNER JOIN locations l ON l.location_id = v.location_id
 SET t.visit_location = l.location_name,
     t.site = l.location_name;
 
-/*
--- index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_index_asc;
-CREATE TEMPORARY TABLE temp_index_asc
-(
-			SELECT  
-            patient_id,
-			encounter_id,
-			index_asc
-FROM (SELECT  
-             @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-             encounter_id,
-             patient_id,
-			 @u:= patient_id
-            FROM temp_covid_dispositon,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_id ASC
-        ) index_ascending );
-  
--- index descending
-DROP TEMPORARY TABLE IF EXISTS temp_index_desc;
-CREATE TEMPORARY TABLE temp_index_desc
-(
-			SELECT  
-            patient_id,
-			encounter_id,
-			index_desc 
-FROM (SELECT  
-             @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-             encounter_id,
-             patient_id,
-			 @u:= patient_id
-            FROM temp_covid_dispositon,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, encounter_id DESC
-        ) index_descending );
-*/
 
 SELECT
 	zlemr(tcd.patient_id) emr_id,
@@ -149,8 +110,4 @@ SELECT
 	index_asc,
 	index_desc
 FROM temp_covid_dispositon tcd
--- index ascending
--- LEFT JOIN temp_index_asc on tcd.encounter_id = temp_index_asc.encounter_id
--- index descending
--- LEFT JOIN temp_index_desc on tcd.encounter_id = temp_index_desc.encounter_id
 ORDER BY tcd.patient_id, tcd.encounter_id, tcd.encounter_date ASC;
