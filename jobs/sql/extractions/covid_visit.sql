@@ -1230,10 +1230,10 @@ inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id
 set t.mh_note_obs_group_id = l.obs_id;
 
 -- the latest entered note in the group
-set @c_pih_161011 = concept_from_mapping('PIH','161011');
+set @c_ciel_161011 = concept_from_mapping('CIEL','161011');
 update temp_covid_visit t
 inner join temp_covid_group_latest_obs l on l.obs_group_id = t.mh_note_obs_group_id
-	and l.concept_id = @c_pih_161011
+	and l.concept_id = @c_ciel_161011
 inner join temp_covid_obs o on o.obs_id = l.obs_id
 set t.mh_note = o.value_text
 ;
