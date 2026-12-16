@@ -54,8 +54,6 @@ and pp.voided = 0
 -- patient_state_id is numbered in insert order: a stated order gives each row the same number on every engine and plan.
 order by pp.patient_program_id, ps.patient_state_id;
 
-select * from patient_program pp ;
-
 CREATE INDEX mch_patient_id ON temp_mch_status(patient_id);
 
 ## Delete test patients
