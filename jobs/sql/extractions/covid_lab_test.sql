@@ -450,7 +450,7 @@ SELECT * FROM
     genexpert_results
  FROM temp_final_query q
  UNION ALL SELECT
-    patient_id,
+    zlemr(patient_id),
     concat(@partition,'-',encounter_id),
     obs_id,
     encounter_date,
