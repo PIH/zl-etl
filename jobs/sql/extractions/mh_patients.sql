@@ -2,6 +2,8 @@ SELECT encounter_type_id  INTO @enc_type FROM encounter_type et WHERE uuid='f9cf
 SELECT program_id  INTO @mh_prog_id FROM program p WHERE uuid='0e69c3ab-1ccb-430b-b0db-b9760319230f';
 SELECT encounter_type_id INTO @mh_enctype FROM encounter_type et WHERE et.uuid ='a8584ab8-cc2a-11e5-9956-625662870761';
 SET @partition = '${partitionNum}';
+set @c_pih_10636 = concept_from_mapping('PIH','10636');
+set @c_pih_10647 = concept_from_mapping('PIH','10647');
 SELECT person_attribute_type_id INTO @healthCenterAttr FROM person_attribute_type WHERE uuid = '8d87236c-c2cc-11de-8d13-0010c6dffd0f';
 
 DROP TABLE IF EXISTS all_mh_patients;
@@ -32,6 +34,7 @@ WHERE e.encounter_type =@mh_enctype
   AND e.voided =0;
 
 CREATE INDEX te_eid ON temp_encounter(encounter_id);
+CREATE INDEX te_pi ON temp_encounter(patient_id, encounter_type, encounter_datetime, encounter_id);
 
 DROP TABLE IF EXISTS temp_obs;
 CREATE TEMPORARY TABLE temp_obs AS
@@ -49,10 +52,29 @@ AND pp.voided = 0;
 
 CREATE INDEX amp_pid ON all_mh_patients(patient_id);
 
-UPDATE all_mh_patients
+UPDATE all_mh_patients t
+INNER JOIN person p ON p.person_id = t.patient_id
+SET t.gender = if(p.voided = 0, p.gender, null),
+	t.dob = p.birthdate;
+
+-- emr_id and town once per patient (a patient can have several enrollments)
+DROP TEMPORARY TABLE IF EXISTS temp_mh_patient_ids;
+CREATE TEMPORARY TABLE temp_mh_patient_ids (patient_id int primary key, emr_id varchar(50), town varchar(500));
+INSERT INTO temp_mh_patient_ids(patient_id) SELECT DISTINCT patient_id FROM all_mh_patients;
+
+UPDATE temp_mh_patient_ids tgt
 SET emr_id = zlemr(patient_id),
-    gender = gender(patient_id),
-	dob = birthdate(patient_id);
+	town=(
+	SELECT IFNULL(city_village,'')
+	FROM person_address pa WHERE pa.person_id=tgt.patient_id
+	and pa.voided = 0 
+	order by preferred desc, date_created desc, pa.person_address_id desc limit 1
+);
+
+UPDATE all_mh_patients t
+INNER JOIN temp_mh_patient_ids i ON i.patient_id = t.patient_id
+SET t.emr_id = i.emr_id,
+	t.town = i.town;
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
 -- The latest attribute (highest person_attribute_id) if there is more than one.
@@ -67,23 +89,15 @@ set t.health_center = l.name,
     t.site = l.name;
 
 UPDATE all_mh_patients tgt
-SET town=(
-	SELECT IFNULL(city_village,'')
-	FROM person_address pa WHERE pa.person_id=tgt.patient_id
-	and pa.voided = 0 
-	order by preferred desc, date_created desc, pa.person_address_id desc limit 1
-);
-
-UPDATE all_mh_patients tgt
 SET tgt.last_visit_enc_id = latest_enc_from_temp(patient_id, @mh_enctype, null);
 
 -- interventions
 UPDATE all_mh_patients tgt
-SET interventions =  obs_value_coded_list_from_temp(last_visit_enc_id, 'PIH', '10636', 'en');
+SET interventions =  obs_value_coded_list_from_temp_using_concept_id(last_visit_enc_id, @c_pih_10636, 'en');
 
 -- referral
 UPDATE all_mh_patients tgt
-SET referral =  obs_value_coded_list_from_temp(last_visit_enc_id, 'PIH', '10647', 'en');
+SET referral =  obs_value_coded_list_from_temp_using_concept_id(last_visit_enc_id, @c_pih_10647, 'en');
 
 SELECT
 CONCAT(@partition,'-',patient_program_id) as patient_program_id,
