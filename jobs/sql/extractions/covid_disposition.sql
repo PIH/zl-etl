@@ -26,6 +26,10 @@ CREATE TEMPORARY TABLE temp_covid_dispositon
 	index_desc INT
 );
 
+SET @et_covid_admission = encounter_type('COVID-19 Admission');
+SET @et_covid_progress = encounter_type('COVID-19 Progress');
+SET @et_covid_discharge = encounter_type('COVID-19 Discharge');
+
 -- insert into temp_covid_dispositon
 INSERT INTO temp_covid_dispositon
 (
@@ -39,19 +43,21 @@ INSERT INTO temp_covid_dispositon
     user_entered
 )
 SELECT
-	encounter_id,
-	encounter_type,
-	patient_id,
-	DATE(encounter_datetime),
-	encounter_location_name(encounter_id),
-	visit_id,
-    date_created,
-    username(creator)
+	e.encounter_id,
+	e.encounter_type,
+	e.patient_id,
+	DATE(e.encounter_datetime),
+	l.name,
+	e.visit_id,
+    e.date_created,
+    IFNULL(u.username, u.system_id)
 FROM
-	encounter
+	encounter e
+LEFT OUTER JOIN location l ON l.location_id = e.location_id
+LEFT OUTER JOIN users u ON u.user_id = e.creator
 WHERE
-	voided = 0
-	AND encounter_type IN (encounter_type('COVID-19 Admission'), encounter_type('COVID-19 Progress'), encounter_type('COVID-19 Discharge'));
+	e.voided = 0
+	AND e.encounter_type IN (@et_covid_admission, @et_covid_progress, @et_covid_discharge);
 
 -- encounter type
 UPDATE temp_covid_dispositon tc LEFT JOIN encounter_type et ON tc.encounter_type_id = et.encounter_type_id
@@ -70,16 +76,30 @@ patient_id IN (SELECT
 							 a.value = 'true'
 							 AND t.name = 'Test Patient');
 
+-- obs of these encounters, read once and indexed (P6)
+DROP TEMPORARY TABLE IF EXISTS temp_obs;
+CREATE TEMPORARY TABLE temp_obs AS
+SELECT o.obs_id, o.voided, o.encounter_id, o.concept_id, o.value_coded, o.value_datetime, o.value_text, o.comments, o.date_created
+FROM obs o
+INNER JOIN temp_covid_dispositon t ON t.encounter_id = o.encounter_id
+WHERE o.voided = 0;
+CREATE INDEX temp_obs_ec ON temp_obs(encounter_id, concept_id);
+
+SET @c_ciel_159640 = concept_from_mapping('CIEL', '159640');
+SET @c_pih_hum_disposition_categories = concept_from_mapping('PIH', 'Hum Disposition categories');
+
 -- Disposition
-UPDATE temp_covid_dispositon SET disposition = OBS_VALUE_CODED_LIST(encounter_id, 'PIH', 'Hum Disposition categories', 'en');
+UPDATE temp_covid_dispositon SET disposition = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_hum_disposition_categories, 'en');
 
 -- Discharge conditions
-UPDATE temp_covid_dispositon SET discharge_condition = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '159640', 'en');
+UPDATE temp_covid_dispositon SET discharge_condition = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_159640, 'en');
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 UPDATE temp_covid_dispositon t
 INNER JOIN encounter e ON e.encounter_id = t.encounter_id
 INNER JOIN locations l ON l.location_id = e.location_id
 SET t.site = l.site;
+
+CREATE INDEX temp_covid_dispositon_vi ON temp_covid_dispositon(visit_id);
 
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
@@ -130,8 +150,14 @@ FROM (SELECT
         ) index_descending );
 */
 
+-- EMR ids once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_covid_dispositon_emrids;
+CREATE TEMPORARY TABLE temp_covid_dispositon_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_covid_dispositon_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_covid_dispositon;
+UPDATE temp_covid_dispositon_emrids SET emr_id = zlemr(patient_id);
+
 SELECT
-	zlemr(tcd.patient_id) emr_id,
+	ids.emr_id emr_id,
 	concat(@partition,'-',tcd.encounter_id),
 	encounter_type,
 	location,
@@ -146,6 +172,7 @@ SELECT
 	index_asc,
 	index_desc
 FROM temp_covid_dispositon tcd
+inner join temp_covid_dispositon_emrids ids on ids.patient_id = tcd.patient_id
 -- index ascending
 -- LEFT JOIN temp_index_asc on tcd.encounter_id = temp_index_asc.encounter_id
 -- index descending
