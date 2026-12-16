@@ -57,6 +57,7 @@ CREATE TEMPORARY TABLE  patient_echo_encounters AS
 SELECT patient_id, encounter_id , encounter_datetime , encounter_type 
 FROM encounter e 
 WHERE encounter_type = @encounter_type_id
+AND voided = 0
 ORDER BY patient_id , encounter_datetime DESC;
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters2;
