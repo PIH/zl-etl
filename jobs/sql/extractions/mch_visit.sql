@@ -706,65 +706,6 @@ SET
 UPDATE temp_obgyn_visit te 
 SET 
     age_at_visit = AGE_AT_ENC(te.patient_id, te.encounter_id);
-/*
-### indexes
--- index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_mch_visit_index_asc;
-CREATE TEMPORARY TABLE temp_mch_visit_index_asc
-(
-		SELECT
-			patient_id,
-			encounter_id,
-			visit_date,
-			index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            encounter_id,
-            patient_id,
-            visit_date,
-            @u:= patient_id
-      FROM temp_obgyn_visit,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, visit_date ASC, encounter_id ASC
-        ) index_ascending );
-
--- index descending
-DROP TEMPORARY TABLE IF EXISTS temp_mch_visit_index_desc;
-CREATE TEMPORARY TABLE temp_mch_visit_index_desc
-(
-	    SELECT
-	        patient_id,
-	        encounter_id,
-	        visit_date,
-	        index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            encounter_id,
-            patient_id,
-            visit_date,
-            @u:= patient_id
-        FROM temp_obgyn_visit,
-                (SELECT @r:= 1) AS r,
-                (SELECT @u:= 0) AS u
-        ORDER BY patient_id, visit_date DESC, encounter_id DESC
-        ) index_descending );
-
-CREATE INDEX mch_visit_index_asc ON temp_mch_visit_index_asc(patient_id, index_asc, encounter_id);
-CREATE INDEX mch_visit_index_desc ON temp_mch_visit_index_desc(patient_id, index_desc, encounter_id);
-
-UPDATE temp_obgyn_visit o
-        JOIN
-    temp_mch_visit_index_asc top ON o.encounter_id = top.encounter_id 
-SET 
-    o.index_asc = top.index_asc;
-
-UPDATE temp_obgyn_visit o
-        JOIN
-    temp_mch_visit_index_desc top ON o.encounter_id = top.encounter_id 
-SET 
-    o.index_desc = top.index_desc;
-*/
 
 set @c_pih_hiv_test_done = concept_from_mapping('PIH','HIV test done');
 UPDATE temp_obgyn_visit te
