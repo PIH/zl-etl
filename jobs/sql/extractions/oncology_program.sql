@@ -89,7 +89,15 @@ AND pws.concept_id IN (@treatment_10364, @treatment_10359);
 DROP TEMPORARY TABLE IF EXISTS temp_emrids;
 CREATE TEMPORARY TABLE temp_emrids (patient_id int PRIMARY KEY, emr_id varchar(50));
 INSERT INTO temp_emrids(patient_id) SELECT DISTINCT patient_id FROM oncology_program;
-UPDATE temp_emrids SET emr_id = zlemr(patient_id);
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+DROP TEMPORARY TABLE IF EXISTS temp_emrids_candidates;
+CREATE TEMPORARY TABLE temp_emrids_candidates (INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM temp_emrids t
+INNER JOIN patient_identifier i ON i.patient_id = t.patient_id AND i.voided = 0
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type AND pit.name = 'ZL EMR ID';
+UPDATE temp_emrids t SET emr_id = (SELECT c.identifier FROM temp_emrids_candidates c WHERE c.patient_id = t.patient_id
+                           ORDER BY c.preferred DESC, c.date_created DESC, c.patient_identifier_id DESC LIMIT 1);
 CREATE INDEX oncology_program_pi ON oncology_program(patient_id);
 UPDATE oncology_program t INNER JOIN temp_emrids i ON i.patient_id = t.patient_id SET t.emr_id = i.emr_id;
 

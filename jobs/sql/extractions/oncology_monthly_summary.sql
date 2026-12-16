@@ -46,7 +46,15 @@ CREATE INDEX oncology_monthly_summary_pi ON oncology_monthly_summary(patient_id)
 DROP TEMPORARY TABLE IF EXISTS temp_onc_patients;
 CREATE TEMPORARY TABLE temp_onc_patients (patient_id int PRIMARY KEY, emr_id varchar(50), enrollment_location varchar(255));
 INSERT INTO temp_onc_patients(patient_id) SELECT DISTINCT patient_id FROM oncology_monthly_summary;
-UPDATE temp_onc_patients SET emr_id = zlemr(patient_id);
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+DROP TEMPORARY TABLE IF EXISTS temp_onc_patients_candidates;
+CREATE TEMPORARY TABLE temp_onc_patients_candidates (INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM temp_onc_patients t
+INNER JOIN patient_identifier i ON i.patient_id = t.patient_id AND i.voided = 0
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type AND pit.name = 'ZL EMR ID';
+UPDATE temp_onc_patients t SET emr_id = (SELECT c.identifier FROM temp_onc_patients_candidates c WHERE c.patient_id = t.patient_id
+                           ORDER BY c.preferred DESC, c.date_created DESC, c.patient_identifier_id DESC LIMIT 1);
 
 DROP TEMPORARY TABLE IF EXISTS temp_onc_enrollments;
 CREATE TEMPORARY TABLE temp_onc_enrollments

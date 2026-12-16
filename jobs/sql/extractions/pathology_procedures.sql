@@ -60,7 +60,15 @@ create index temp_procedure_pi on temp_procedure(patient_id);
 drop temporary table if exists temp_emrids;
 create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
 insert into temp_emrids(patient_id) select distinct patient_id from temp_procedure;
-update temp_emrids set emr_id = zlemr(patient_id);
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+drop temporary table if exists temp_emrids_candidates;
+create temporary table temp_emrids_candidates (index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from temp_emrids t
+inner join patient_identifier i on i.patient_id = t.patient_id and i.voided = 0
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type and pit.name = 'ZL EMR ID';
+update temp_emrids t set emr_id = (select c.identifier from temp_emrids_candidates c where c.patient_id = t.patient_id
+                           order by c.preferred desc, c.date_created desc, c.patient_identifier_id desc limit 1);
 update temp_procedure t inner join temp_emrids i on i.patient_id = t.patient_id set t.emr_id = i.emr_id;
 
 -- Sets visit_id from the encounter.

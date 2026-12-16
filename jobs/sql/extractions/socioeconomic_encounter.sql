@@ -107,7 +107,7 @@ select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identi
 from temp_identifiers t
 inner join patient_identifier i on i.patient_id = t.patient_id and i.voided = 0
 inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
-where pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID';
+where pit.name = 'ZL EMR ID';
 
 update temp_identifiers t set emr_id = (select c.identifier from temp_identifier_candidates c where c.patient_id = t.patient_id
                                         order by c.preferred desc, c.date_created desc, c.patient_identifier_id desc limit 1);

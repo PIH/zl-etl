@@ -38,11 +38,19 @@ from chemo_regimens
 ;
 create index temp_emrids_patient_id on temp_emrids (patient_id);
 
-update temp_emrids t
-set emr_id = patient_identifier(patient_id, 'ZL EMR ID');
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+drop temporary table if exists temp_emrids_candidates;
+create temporary table temp_emrids_candidates (index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from temp_emrids t
+inner join patient_identifier i on i.patient_id = t.patient_id and i.voided = 0
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type and pit.name = 'ZL EMR ID';
+update temp_emrids t set emr_id = (select c.identifier from temp_emrids_candidates c where c.patient_id = t.patient_id
+                           order by c.preferred desc, c.date_created desc, c.patient_identifier_id desc limit 1);
 
 update chemo_regimens t
-set t.emr_id = zlemrid_from_temp(t.patient_id);
+inner join temp_emrids i on i.patient_id = t.patient_id
+set t.emr_id = i.emr_id;
 
 -- regimens
 update chemo_regimens 

@@ -46,11 +46,19 @@ from chemo_encounters
 ;
 create index temp_emrids_patient_id on temp_emrids (patient_id);
 
-update temp_emrids t
-set emr_id = patient_identifier(patient_id, 'ZL EMR ID');
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+drop temporary table if exists temp_emrids_candidates;
+create temporary table temp_emrids_candidates (index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from temp_emrids t
+inner join patient_identifier i on i.patient_id = t.patient_id and i.voided = 0
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type and pit.name = 'ZL EMR ID';
+update temp_emrids t set emr_id = (select c.identifier from temp_emrids_candidates c where c.patient_id = t.patient_id
+                           order by c.preferred desc, c.date_created desc, c.patient_identifier_id desc limit 1);
 
 update chemo_encounters t
-set t.emr_id = zlemrid_from_temp(t.patient_id);
+inner join temp_emrids i on i.patient_id = t.patient_id
+set t.emr_id = i.emr_id;
 
 -- user entered
 drop temporary table if exists temp_users;
@@ -65,8 +73,15 @@ select distinct creator from chemo_encounters;
 
 create index temp_users_ui on temp_users (user_id);
 
-update temp_users
-set user_name = person_name_of_user(user_id);
+-- as person_name_of_user(): preferred, then latest date_created, then highest id, of the user's non-voided names
+drop temporary table if exists temp_users_names;
+create temporary table temp_users_names (index (user_id, preferred, date_created, person_name_id))
+select u.user_id, pn.given_name, pn.family_name, pn.preferred, pn.date_created, pn.person_name_id
+from temp_users t
+inner join users u on u.user_id = t.user_id
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0;
+update temp_users t set user_name = (select concat(n.given_name, ' ', n.family_name) from temp_users_names n where n.user_id = t.user_id
+                           order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 update chemo_encounters t
 inner join temp_users u on u.user_id = t.creator

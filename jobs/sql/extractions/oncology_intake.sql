@@ -60,7 +60,15 @@ CREATE INDEX oncology_intake_pi ON oncology_intake(patient_id);
 DROP TEMPORARY TABLE IF EXISTS temp_emrids;
 CREATE TEMPORARY TABLE temp_emrids (patient_id int PRIMARY KEY, emr_id varchar(50));
 INSERT INTO temp_emrids(patient_id) SELECT DISTINCT patient_id FROM oncology_intake;
-UPDATE temp_emrids SET emr_id = zlemr(patient_id);
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+DROP TEMPORARY TABLE IF EXISTS temp_emrids_candidates;
+CREATE TEMPORARY TABLE temp_emrids_candidates (INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM temp_emrids t
+INNER JOIN patient_identifier i ON i.patient_id = t.patient_id AND i.voided = 0
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type AND pit.name = 'ZL EMR ID';
+UPDATE temp_emrids t SET emr_id = (SELECT c.identifier FROM temp_emrids_candidates c WHERE c.patient_id = t.patient_id
+                           ORDER BY c.preferred DESC, c.date_created DESC, c.patient_identifier_id DESC LIMIT 1);
 UPDATE oncology_intake t INNER JOIN temp_emrids i ON i.patient_id = t.patient_id SET t.emr_id = i.emr_id;
 
 -- user_entered: name of the encounter creator, once per user
@@ -68,7 +76,15 @@ DROP TEMPORARY TABLE IF EXISTS temp_users;
 CREATE TEMPORARY TABLE temp_users (creator int PRIMARY KEY, creator_name text);
 INSERT INTO temp_users(creator)
 SELECT DISTINCT e.creator FROM oncology_intake t INNER JOIN encounter e ON e.encounter_id = t.encounter_id;
-UPDATE temp_users SET creator_name = person_name_of_user(creator);
+-- as person_name_of_user(): preferred, then latest date_created, then highest id, of the user's non-voided names
+DROP TEMPORARY TABLE IF EXISTS temp_users_names;
+CREATE TEMPORARY TABLE temp_users_names (INDEX (user_id, preferred, date_created, person_name_id))
+SELECT u.user_id, pn.given_name, pn.family_name, pn.preferred, pn.date_created, pn.person_name_id
+FROM temp_users t
+INNER JOIN users u ON u.user_id = t.creator
+INNER JOIN person_name pn ON pn.person_id = u.person_id AND pn.voided = 0;
+UPDATE temp_users t SET creator_name = (SELECT concat(n.given_name, ' ', n.family_name) FROM temp_users_names n WHERE n.user_id = t.creator
+                           ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1);
 UPDATE oncology_intake t
 INNER JOIN encounter e ON e.encounter_id = t.encounter_id
 INNER JOIN temp_users u ON u.creator = e.creator

@@ -81,14 +81,30 @@ create index oncology_diagnosis_ci on oncology_diagnosis(creator);
 drop temporary table if exists temp_emrids;
 create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
 insert into temp_emrids(patient_id) select distinct patient_id from oncology_diagnosis;
-update temp_emrids set emr_id = zlemr(patient_id);
+-- as zlemr(): preferred, then latest date_created, then highest id, of the patient's non-voided ZL EMR IDs
+drop temporary table if exists temp_emrids_candidates;
+create temporary table temp_emrids_candidates (index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from temp_emrids t
+inner join patient_identifier i on i.patient_id = t.patient_id and i.voided = 0
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type and pit.name = 'ZL EMR ID';
+update temp_emrids t set emr_id = (select c.identifier from temp_emrids_candidates c where c.patient_id = t.patient_id
+                           order by c.preferred desc, c.date_created desc, c.patient_identifier_id desc limit 1);
 update oncology_diagnosis t inner join temp_emrids i on i.patient_id = t.patient_id set t.emr_id = i.emr_id;
 
 -- user_entered (as encounter_creator()), once per user
 drop temporary table if exists temp_users;
 create temporary table temp_users (creator int primary key, creator_name text);
 insert into temp_users(creator) select distinct creator from oncology_diagnosis;
-update temp_users set creator_name = person_name_of_user(creator);
+-- as person_name_of_user(): preferred, then latest date_created, then highest id, of the user's non-voided names
+drop temporary table if exists temp_users_names;
+create temporary table temp_users_names (index (user_id, preferred, date_created, person_name_id))
+select u.user_id, pn.given_name, pn.family_name, pn.preferred, pn.date_created, pn.person_name_id
+from temp_users t
+inner join users u on u.user_id = t.creator
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0;
+update temp_users t set creator_name = (select concat(n.given_name, ' ', n.family_name) from temp_users_names n where n.user_id = t.creator
+                           order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 update oncology_diagnosis t inner join temp_users u on u.creator = t.creator set t.user_entered = u.creator_name;
 
 -- encounter_provider: as provider(): the first non-voided encounter_provider (by id) whose provider has a
