@@ -94,9 +94,62 @@ patient_id IN (
                       AND a.value = 'true' AND t.name = 'Test Patient'
                );
 
+-- the patients' ZL EMR IDs and biometrics reference codes, copied once and picked per patient
+-- (zlemr() and patient_identifier() inlined)
+DROP TEMPORARY TABLE IF EXISTS temp_patient_identifiers;
+CREATE TEMPORARY TABLE temp_patient_identifiers
+(patient_id            INT,
+ id_kind               CHAR(3),
+ preferred             TINYINT,
+ date_created          DATETIME,
+ patient_identifier_id INT,
+ identifier            VARCHAR(50),
+ INDEX temp_patient_identifiers_p (patient_id, id_kind, preferred, date_created, patient_identifier_id));
+INSERT INTO temp_patient_identifiers (patient_id, id_kind, preferred, date_created, patient_identifier_id, identifier)
+SELECT i.patient_id, 'emr', i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+FROM patient_identifier i
+INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_patient t ON t.patient_id = i.patient_id
+WHERE (it.name = 'ZL EMR ID' OR it.uuid = 'ZL EMR ID')
+  AND i.voided = 0;
+INSERT INTO temp_patient_identifiers (patient_id, id_kind, preferred, date_created, patient_identifier_id, identifier)
+SELECT i.patient_id, 'bio', i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+FROM patient_identifier i
+INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_patient t ON t.patient_id = i.patient_id
+WHERE (it.name = 'e26ca279-8f57-44a5-9ed8-8cc16e90e559' OR it.uuid = 'e26ca279-8f57-44a5-9ed8-8cc16e90e559')
+  AND i.voided = 0;
+
 -- ZL EMR ID
 UPDATE temp_patient t
-set zl_emr_id = zlemr(t.patient_id);             
+SET t.zl_emr_id =
+      (SELECT i.identifier FROM temp_patient_identifiers i
+        WHERE i.patient_id = t.patient_id AND i.id_kind = 'emr'
+        ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
+
+-- user names, as person_name_of_user() picks them: copied once, picked per user
+DROP TEMPORARY TABLE IF EXISTS temp_user_name_candidates;
+CREATE TEMPORARY TABLE temp_user_name_candidates
+(user_id        INT,
+ preferred      TINYINT,
+ date_created   DATETIME,
+ person_name_id INT,
+ user_name      TEXT,
+ INDEX temp_user_name_candidates_u (user_id, preferred, date_created, person_name_id));
+INSERT INTO temp_user_name_candidates (user_id, preferred, date_created, person_name_id, user_name)
+SELECT u.user_id, pn.preferred, pn.date_created, pn.person_name_id, CONCAT(pn.given_name, ' ', pn.family_name)
+FROM users u
+INNER JOIN person_name pn ON pn.person_id = u.person_id
+WHERE pn.voided = 0;
+
+DROP TEMPORARY TABLE IF EXISTS temp_user_names;
+CREATE TEMPORARY TABLE temp_user_names (user_id INT PRIMARY KEY, user_name TEXT);
+INSERT INTO temp_user_names (user_id, user_name)
+SELECT u.user_id,
+       (SELECT n.user_name FROM temp_user_name_candidates n
+         WHERE n.user_id = u.user_id
+         ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1)
+FROM users u;
               
 -- HIV EMR V1
 UPDATE temp_patient t
@@ -129,16 +182,37 @@ SET t.gender = IF(p.voided = 0, p.gender, NULL),
 -- the preferred name and address, each picked once per patient (as the PERSON_*_NAME / person_address_* functions pick)
 DROP TEMPORARY TABLE IF EXISTS temp_patient_name_address;
 CREATE TEMPORARY TABLE temp_patient_name_address (patient_id INT PRIMARY KEY, person_name_id INT, person_address_id INT);
+-- the candidate names and addresses copied once
+DROP TEMPORARY TABLE IF EXISTS temp_patient_name_candidates;
+CREATE TEMPORARY TABLE temp_patient_name_candidates
+(person_id INT, preferred TINYINT, date_created DATETIME, person_name_id INT,
+ INDEX temp_patient_name_candidates_p (person_id, preferred, date_created, person_name_id));
+INSERT INTO temp_patient_name_candidates (person_id, preferred, date_created, person_name_id)
+SELECT n.person_id, n.preferred, n.date_created, n.person_name_id
+FROM person_name n
+INNER JOIN temp_patient t ON t.patient_id = n.person_id
+WHERE n.voided = 0;
+
+DROP TEMPORARY TABLE IF EXISTS temp_patient_address_candidates;
+CREATE TEMPORARY TABLE temp_patient_address_candidates
+(person_id INT, preferred TINYINT, date_created DATETIME, person_address_id INT,
+ INDEX temp_patient_address_candidates_p (person_id, preferred, date_created, person_address_id));
+INSERT INTO temp_patient_address_candidates (person_id, preferred, date_created, person_address_id)
+SELECT a.person_id, a.preferred, a.date_created, a.person_address_id
+FROM person_address a
+INNER JOIN temp_patient t ON t.patient_id = a.person_id
+WHERE a.voided = 0;
+
 INSERT INTO temp_patient_name_address (patient_id, person_name_id)
 SELECT t.patient_id,
-       (SELECT n.person_name_id FROM person_name n
-        WHERE n.voided = 0 AND n.person_id = t.patient_id
+       (SELECT n.person_name_id FROM temp_patient_name_candidates n
+        WHERE n.person_id = t.patient_id
         ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1)
 FROM temp_patient t;
 UPDATE temp_patient_name_address t
 SET t.person_address_id =
-       (SELECT a.person_address_id FROM person_address a
-        WHERE a.voided = 0 AND a.person_id = t.patient_id
+       (SELECT a.person_address_id FROM temp_patient_address_candidates a
+        WHERE a.person_id = t.patient_id
         ORDER BY a.preferred DESC, a.date_created DESC, a.person_address_id DESC LIMIT 1);
 
 UPDATE temp_patient t
@@ -232,8 +306,9 @@ inner join (
     group by patient_id
 ) r on r.patient_id = t.patient_id
 inner join encounter e on e.encounter_id = r.first_encounter_id
+left outer join temp_user_names un on un.user_id = e.creator
 set t.patient_registration_date = date(r.first_datetime),
-    t.user_entered = person_name_of_user(e.creator);
+    t.user_entered = un.user_name;
 
 
 set @civil_status = CONCEPT_FROM_MAPPING('PIH','CIVIL STATUS');
@@ -1173,8 +1248,11 @@ inner join temp_partner_status_latest l on l.patient_id = t.patient_id
 inner join temp_partner_status tps on tps.tps_id = l.tps_id
 set t.partner_hiv_status = tps.status;
 
-update temp_patient 
-set biometrics_code = patient_identifier(patient_id, 'e26ca279-8f57-44a5-9ed8-8cc16e90e559');
+update temp_patient t
+set t.biometrics_code =
+      (select i.identifier from temp_patient_identifiers i
+        where i.patient_id = t.patient_id and i.id_kind = 'bio'
+        order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- the latest identifier row (highest patient_identifier_id) with that code, found per patient first (P10)
 drop temporary table if exists temp_biometrics_identifier;
@@ -1188,9 +1266,10 @@ group by t.patient_id;
 update temp_patient 
 inner join temp_biometrics_identifier bi on bi.patient_id = temp_patient.patient_id
 inner join patient_identifier pid on pid.patient_identifier_id = bi.patient_identifier_id
+left outer join temp_user_names un on un.user_id = pid.creator
 set biometrics_collected = 1,
     latest_biometrics_collection_date = pid.date_created,
-    biometrics_collector = person_name_of_user(pid.creator);
+    biometrics_collector = un.user_name;
    
 update temp_patient set  biometrics_collected = 0, biometrics_collector = null where biometrics_collected is null;
 
