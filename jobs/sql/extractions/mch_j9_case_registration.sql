@@ -90,44 +90,103 @@ inner join person p on p.person_id = t.patient_id
 update temp_J9_patients t
 set t.age = TIMESTAMPDIFF(YEAR,t.birthdate, now());
 
--- program state
-update temp_J9_patients t
-set t.J9_program = currentProgramState(t.patient_program_id,@MCH_treatment,'en');
-
--- telephone number
-update temp_J9_patients t
-set t.telephone = phone_number(t.patient_id);
-
--- patient address
-update temp_J9_patients t
-set department = person_address_state_province(t.patient_id);
-
-update temp_J9_patients t
-set commune = person_address_city_village(t.patient_id);
+-- program state, as currentProgramState() picks it: the enrollment's latest current (or closing) state in the
+-- workflow; candidate states copied once, then picked per enrollment
+drop temporary table if exists temp_j9_states;
+create temporary table temp_j9_states
+select ps.patient_program_id, ps.patient_state_id, ps.start_date, pws.concept_id
+from patient_state ps
+inner join program_workflow_state pws on ps.state = pws.program_workflow_state_id and pws.program_workflow_id = @MCH_treatment
+inner join patient_program pp on pp.voided = 0 and pp.patient_program_id = ps.patient_program_id
+inner join temp_J9_patients t on t.patient_program_id = ps.patient_program_id
+where (ps.end_date is null or ps.end_date = pp.date_completed)
+and ps.voided = 0;
+create index temp_j9_states_ppi on temp_j9_states(patient_program_id, start_date, patient_state_id);
 
 update temp_J9_patients t
-set section_communal = person_address_three(t.patient_id);
+set t.J9_program = concept_name(
+    (select s.concept_id from temp_j9_states s where s.patient_program_id = t.patient_program_id
+     order by s.start_date desc, s.patient_state_id desc limit 1), 'en');
 
+-- telephone number, as phone_number() picks it (latest entered), found once per patient
+drop temporary table if exists temp_j9_phone;
+create temporary table temp_j9_phone (patient_id int primary key, person_attribute_id int);
+insert into temp_j9_phone (patient_id, person_attribute_id)
+select t.patient_id,
+    (select a.person_attribute_id from person_attribute a
+     where a.person_id = t.patient_id and a.voided = 0 and a.person_attribute_type_id = @tele
+     order by a.date_created desc, a.person_attribute_id desc limit 1)
+from temp_J9_patients t;
 update temp_J9_patients t
-set locality = person_address_one(t.patient_id);
+inner join temp_j9_phone p on p.patient_id = t.patient_id
+inner join person_attribute a on a.person_attribute_id = p.person_attribute_id
+set t.telephone = a.value;
 
+-- patient address, as the person_address_*() functions pick it (non-voided, preferred, then latest entered)
+drop temporary table if exists temp_j9_address;
+create temporary table temp_j9_address (patient_id int primary key, person_address_id int);
+insert into temp_j9_address (patient_id, person_address_id)
+select t.patient_id,
+    (select a.person_address_id from person_address a
+     where a.person_id = t.patient_id and a.voided = 0
+     order by a.preferred desc, a.date_created desc, a.person_address_id desc limit 1)
+from temp_J9_patients t;
 update temp_J9_patients t
-set street_landmark = person_address_two(t.patient_id);
+inner join temp_j9_address p on p.patient_id = t.patient_id
+inner join person_address a on a.person_address_id = p.person_address_id
+set t.department = a.state_province,
+    t.commune = a.city_village,
+    t.section_communal = a.address3,
+    t.locality = a.address1,
+    t.street_landmark = a.address2;
 
 -- identifiers
-update temp_J9_patients t
-set t.ZL_identifier =  zlEMR(t.patient_id);
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_j9_zlemr;
+create temporary table temp_j9_zlemr (patient_id int primary key, patient_identifier_id int);
+insert into temp_j9_zlemr (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_J9_patients) t;
 
-update temp_J9_patients t
-set t.Dossier_identifier =  dosId(t.patient_id);
+update temp_J9_patients x
+inner join temp_j9_zlemr p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.ZL_identifier = i.identifier;
 
--- patient name
-update temp_J9_patients t
-set given_name = person_given_name(t.patient_id);
+-- Dossier number as dosId() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_j9_dosid;
+create temporary table temp_j9_dosid (patient_id int primary key, patient_identifier_id int);
+insert into temp_j9_dosid (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566')
+     order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1)
+from (select distinct patient_id as patient_id from temp_J9_patients) t;
 
-update temp_J9_patients t
-set family_name = person_family_name(t.patient_id);
+update temp_J9_patients x
+inner join temp_j9_dosid p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.Dossier_identifier = i.identifier;
 
+-- patient name, as person_given_name() / person_family_name() pick it (non-voided, preferred, then latest entered)
+drop temporary table if exists temp_j9_name;
+create temporary table temp_j9_name (patient_id int primary key, person_name_id int);
+insert into temp_j9_name (patient_id, person_name_id)
+select t.patient_id,
+    (select n.person_name_id from person_name n
+     where n.person_id = t.patient_id and n.voided = 0
+     order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1)
+from temp_J9_patients t;
+update temp_J9_patients t
+inner join temp_j9_name p on p.patient_id = t.patient_id
+inner join person_name n on n.person_name_id = p.person_name_id
+set t.given_name = n.given_name,
+    t.family_name = n.family_name;
    
 -- ------------- latest mothers group -------------------------
 DROP TEMPORARY TABLE IF EXISTS temp_mg_obs;
@@ -201,15 +260,38 @@ set t.actual_delivery_date = date(o.value_datetime);
 
 -- Baby's mother: return dossier id of mother (parent who is female) if the patient is < 1 year
 -- (latest entered relationship, if there is more than one)
-update temp_J9_patients t
-    left outer join (select r.person_b, max(r.relationship_id) as relationship_id from relationship r
+drop temporary table if exists temp_j9_mothers;
+create temporary table temp_j9_mothers (patient_id int primary key, mother_id int, mama_dossier varchar(50));
+insert into temp_j9_mothers (patient_id, mother_id)
+select t.patient_id, rm.person_a
+from temp_J9_patients t
+    inner join (select r.person_b, max(r.relationship_id) as relationship_id from relationship r
         inner join person pa on pa.person_id = r.person_a and pa.voided = 0 and pa.gender = 'F'
         where r.voided = 0 and r.relationship = @aParentToB
         group by r.person_b) lm on lm.person_b = t.patient_id
         and  TIMESTAMPDIFF(YEAR,t.birthdate, now()) < 1
-    left outer join relationship rm on rm.relationship_id = lm.relationship_id
+    inner join relationship rm on rm.relationship_id = lm.relationship_id;
+
 -- mother's dossier id
-set t.mama_dossier = dosId(rm.person_a);
+-- Dossier number as dosId() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_j9_mother_dosid;
+create temporary table temp_j9_mother_dosid (patient_id int primary key, patient_identifier_id int);
+insert into temp_j9_mother_dosid (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566')
+     order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1)
+from (select distinct mother_id as patient_id from temp_j9_mothers) t;
+
+update temp_j9_mothers x
+inner join temp_j9_mother_dosid p on p.patient_id = x.mother_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.mama_dossier = i.identifier;
+
+update temp_J9_patients t
+inner join temp_j9_mothers m on m.patient_id = t.patient_id
+set t.mama_dossier = m.mama_dossier;
 
 select
     if(@partition REGEXP '^[0-9]+$' = 1,concat(@partition,'-',patient_id),patient_id) "patient_id",
