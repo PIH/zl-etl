@@ -205,11 +205,7 @@ limit 1);
 
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_processed_obs_id
-inner join users u on o.creator  = u.user_id 
-inner join (select pn.person_id, max(pn.person_name_id) person_name_id from person_name pn
-	inner join users pu on pu.person_id = pn.person_id group by pn.person_id) lpn on lpn.person_id = u.person_id -- latest name (P10)
-inner join person_name pn on pn.person_name_id = lpn.person_name_id
-set process_user_entered = concat(given_name, ' ', family_name);
+set process_user_entered = person_name_of_user(o.creator);
 
 update temp_pathology t
 set specimen_accession_number = obs_value_text_from_temp(t.encounter_id, 'PIH','10840'); 
@@ -286,11 +282,7 @@ set t.latest_results_obs_id =
 
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_results_obs_id
-inner join users u on o.creator  = u.user_id 
-inner join (select pn.person_id, max(pn.person_name_id) person_name_id from person_name pn
-	inner join users pu on pu.person_id = pn.person_id group by pn.person_id) lpn on lpn.person_id = u.person_id -- latest name (P10)
-inner join person_name pn on pn.person_name_id = lpn.person_name_id
-set result_user_entered = concat(given_name, ' ', family_name);
+set result_user_entered = person_name_of_user(o.creator);
 
 update temp_pathology t
 set results_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH','10783');
