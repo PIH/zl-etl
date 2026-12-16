@@ -118,8 +118,33 @@ select distinct patient_id from temp_labresults;
 
 create index temp_lab_patient_pi on temp_lab_patient(patient_id);
 
-update temp_lab_patient set emr_id = patient_identifier(patient_id, @primary_id_uuid);
-update temp_lab_patient set unknown_patient = unknown_patient(patient_id);
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_lab_emr_ids;
+create temporary table temp_lab_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_lab_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = @primary_id_uuid or pit.uuid = @primary_id_uuid)
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_lab_patient);
+
+update temp_lab_patient t set t.emr_id = (select i.identifier from temp_lab_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+
+-- unknown patients as unknown_patient(): a non-voided 'Unknown patient' attribute
+drop temporary table if exists temp_lab_unknown;
+create temporary table temp_lab_unknown (person_id int primary key)
+select distinct a.person_id
+from person_attribute a
+inner join person_attribute_type pat on pat.person_attribute_type_id = a.person_attribute_type_id
+where pat.name = 'Unknown patient'
+  and a.voided = 0
+  and a.person_id in (select patient_id from temp_lab_patient);
+
+update temp_lab_patient t
+inner join temp_lab_unknown u on u.person_id = t.patient_id
+set t.unknown_patient = u.person_id;
 
 -- gender (as gender(): non-voided person only)
 update temp_lab_patient t
@@ -200,7 +225,18 @@ drop temporary table if exists temp_lab_users;
 create temporary table temp_lab_users (creator int primary key, user_entered text);
 insert into temp_lab_users (creator)
 select distinct creator from temp_lab_encounter where creator is not null;
-update temp_lab_users set user_entered = person_name_of_user(creator);
+-- user names as person_name_of_user(): the user's non-voided names, preferred then latest created then highest id
+drop temporary table if exists temp_lab_user_names;
+create temporary table temp_lab_user_names
+(person_name_id int primary key, user_id int, preferred tinyint(1), date_created datetime, given_name varchar(50), family_name varchar(50),
+ index temp_lab_user_names_pick (user_id, preferred, date_created, person_name_id))
+select pn.person_name_id, u.user_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0
+  and u.user_id in (select creator from temp_lab_users);
+
+update temp_lab_users t set t.user_entered = (select concat(n.given_name, ' ', n.family_name) from temp_lab_user_names n where n.user_id = t.creator order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 update temp_lab_encounter t
 inner join temp_lab_users u on u.creator = t.creator
