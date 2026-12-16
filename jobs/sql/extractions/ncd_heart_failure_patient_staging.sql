@@ -198,8 +198,8 @@ set t.health_center = l.name,
 # final query
 SELECT
 emr_id,
-GENDER(patient_id) as 'sex',
-BIRTHDATE(patient_id) as 'birthdate',
+if(p.voided = 0, p.gender, null) as 'sex',
+p.birthdate as 'birthdate',
 DATE(hf_diagnosis_date) as 'hf_diagnosis_date',
 ncd_enrolled,
 hf_ncd,
@@ -212,4 +212,6 @@ last_visit_date,
 deceased,
 health_center,
 site
-FROM temp_ncd_heart_failure order by patient_id;
+FROM temp_ncd_heart_failure t
+LEFT OUTER JOIN person p ON p.person_id = t.patient_id
+order by t.patient_id;
