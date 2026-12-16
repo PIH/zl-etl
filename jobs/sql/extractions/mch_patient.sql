@@ -134,17 +134,29 @@ CREATE TEMPORARY TABLE temp_mch_prg
 );
 
 # patient in the mch program who may not have obgyn filled
-INSERT INTO temp_mch_prg(patient_id, initial_enrollment_location)
-SELECT      DISTINCT(pp.patient_id), l.name
+-- open enrollments; a patient with several gets one row, from the latest enrollment
+DROP TEMPORARY TABLE IF EXISTS temp_mch_open_enrollments;
+CREATE TEMPORARY TABLE temp_mch_open_enrollments
+SELECT      pp.patient_id, pp.patient_program_id, pp.date_enrolled, pp.location_id
 FROM        patient_program pp
 INNER JOIN  patient p on pp.patient_id = p.patient_id
-LEFT JOIN   location l on l.location_id = pp.location_id
 WHERE       pp.program_id = @mch_patient_program_id
 AND         pp.date_completed IS NULL
 AND         pp.patient_id NOT IN (SELECT patient_id FROM temp_od_encounters)
 AND         pp.voided = 0
 AND         p.voided = 0
 ;
+CREATE INDEX tmoe_pid ON temp_mch_open_enrollments(patient_id, date_enrolled, patient_program_id);
+
+INSERT INTO temp_mch_prg(patient_id)
+SELECT DISTINCT patient_id FROM temp_mch_open_enrollments;
+
+UPDATE temp_mch_prg t
+SET t.initial_enrollment_location =
+    (SELECT l.name FROM temp_mch_open_enrollments e
+     LEFT JOIN location l ON l.location_id = e.location_id
+     WHERE e.patient_id = t.patient_id
+     ORDER BY e.date_enrolled DESC, e.patient_program_id DESC LIMIT 1);
 
 UPDATE temp_mch_prg  SET mch_emr_id = ZLEMR(patient_id);
 
