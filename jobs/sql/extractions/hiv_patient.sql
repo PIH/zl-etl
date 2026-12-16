@@ -886,12 +886,12 @@ set @ART_order_reason = concept_from_mapping( 'CIEL','138405');
 -- (a GROUP BY over an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
 INSERT INTO temp_hiv_art (patient_id)
 	SELECT DISTINCT o.patient_id FROM orders o
-	WHERE o.order_reason = @ART_order_reason
+	WHERE o.order_reason = @ART_order_reason AND o.voided = 0
 ;
 
 UPDATE temp_hiv_art t SET t.order_id =
 	(SELECT o.order_id FROM orders o
-	WHERE o.patient_id = t.patient_id AND o.order_reason = @ART_order_reason
+	WHERE o.patient_id = t.patient_id AND o.order_reason = @ART_order_reason AND o.voided = 0
 	ORDER BY o.date_activated, o.date_created, o.order_id LIMIT 1);
 
 UPDATE temp_hiv_art t INNER JOIN orders o ON o.order_id = t.order_id
