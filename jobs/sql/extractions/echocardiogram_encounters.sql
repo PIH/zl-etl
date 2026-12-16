@@ -69,13 +69,43 @@ AND ((date(e.encounter_datetime) >=@startDate) or @startDate is null)
 AND ((date(e.encounter_datetime) <=@endDate)  or @endDate is null)
 and voided = 0
 ;
--- encounter and demo info
-update temp_echo set emrid = patient_identifier(patient_id, metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
-update temp_echo set dossierid = dosid(patient_id);
-update temp_echo set age = age_at_enc(patient_id, encounter_id);
-update temp_echo set gender = gender(patient_id);
+create index temp_echo_ei on temp_echo(encounter_id);
+create index temp_echo_pi on temp_echo(patient_id);
 
-update temp_echo set loc_registered = loc_registered(patient_id);
+-- encounter and demo info
+-- identifiers once per patient
+set @primary_id_type_uuid = metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType');
+drop temporary table if exists temp_echo_patient;
+create temporary table temp_echo_patient (patient_id int primary key, emrid varchar(50), dossierid varchar(50));
+insert into temp_echo_patient(patient_id) select distinct patient_id from temp_echo;
+update temp_echo_patient set emrid = patient_identifier(patient_id, @primary_id_type_uuid), dossierid = dosid(patient_id);
+
+update temp_echo t
+inner join temp_echo_patient p on p.patient_id = t.patient_id
+set t.emrid = p.emrid,
+    t.dossierid = p.dossierid;
+
+update temp_echo t
+inner join person p on p.person_id = t.patient_id
+set t.age = TIMESTAMPDIFF(YEAR, p.birthdate, t.encounter_datetime),
+    t.gender = if(p.voided = 0, p.gender, null);
+
+-- loc_registered: location of the first (lowest encounter_id) registration encounter
+set @reg_enc_type = (select encounter_type_id from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6');
+drop temporary table if exists temp_echo_reg_encounter;
+create temporary table temp_echo_reg_encounter (patient_id int primary key, encounter_id int);
+insert into temp_echo_reg_encounter(patient_id, encounter_id)
+select e.patient_id, min(e.encounter_id) from encounter e
+where e.encounter_type = @reg_enc_type and e.voided = 0
+and e.patient_id in (select patient_id from temp_echo_patient)
+group by e.patient_id;
+
+update temp_echo t
+inner join temp_echo_reg_encounter r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+inner join location l on l.location_id = e.location_id
+set t.loc_registered = l.name;
+
 create index temp_echo_li on temp_echo(location_id);
 -- Sets encounter_location from the encounter's location.
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
@@ -83,58 +113,127 @@ update temp_echo t
 inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
-update temp_echo set provider = provider(encounter_id);
+
+-- provider: the first non-voided encounter provider (by encounter_provider_id) that has a non-voided name
+drop temporary table if exists temp_echo_provider;
+create temporary table temp_echo_provider (encounter_id int primary key, encounter_provider_id int, provider_name varchar(255));
+insert into temp_echo_provider(encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join temp_echo t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_echo_provider t
+inner join encounter_provider ep on ep.encounter_provider_id = t.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set t.provider_name = (select concat(pn.given_name, ' ', pn.family_name) from person_name pn
+    where pn.person_id = pv.person_id and pn.voided = 0 order by pn.person_name_id limit 1);
+
+update temp_echo t
+inner join temp_echo_provider p on p.encounter_id = t.encounter_id
+set t.provider = p.provider_name;
+
+-- obs of the echo encounters, copied once
+drop temporary table if exists temp_obs;
+create temporary table temp_obs
+select o.obs_id, o.voided, o.encounter_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text, o.date_created
+from obs o
+inner join temp_echo t on t.encounter_id = o.encounter_id
+where o.voided = 0;
+create index temp_obs_ec on temp_obs(encounter_id, concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+set @c_pih_5085 = concept_from_mapping('PIH','5085');
+set @c_pih_5086 = concept_from_mapping('PIH','5086');
+set @c_pih_5087 = concept_from_mapping('PIH','5087');
+set @c_pih_562 = concept_from_mapping('PIH','562');
+set @c_pih_3139 = concept_from_mapping('PIH','3139');
+set @c_pih_11994 = concept_from_mapping('PIH','11994');
+set @c_pih_11997 = concept_from_mapping('PIH','11997');
+set @c_pih_11998 = concept_from_mapping('PIH','11998');
+set @c_pih_3993 = concept_from_mapping('PIH','3993');
+set @c_pih_11999 = concept_from_mapping('PIH','11999');
+set @c_pih_13595 = concept_from_mapping('PIH','13595');
+set @c_pih_3991 = concept_from_mapping('PIH','3991');
+set @c_pih_10529 = concept_from_mapping('PIH','10529');
+set @c_pih_11973 = concept_from_mapping('PIH','11973');
+set @c_pih_3064 = concept_from_mapping('PIH','3064');
+set @c_pih_3129 = concept_from_mapping('PIH','3129');
+set @c_ciel_139529 = concept_from_mapping('CIEL','139529');
+set @c_pih_3407 = concept_from_mapping('PIH','3407');
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 
 -- vital signs
-update temp_echo set systolic_bp = obs_value_numeric(encounter_id, 'PIH','5085');
-update temp_echo set diastolic_bp = obs_value_numeric(encounter_id, 'PIH','5086');
-update temp_echo set heart_rate = obs_value_numeric(encounter_id, 'PIH','5087');
-update temp_echo set murmur = obs_value_coded_list(encounter_id, 'PIH','562',@locale);
-update temp_echo set NYHA_class = obs_value_coded_list(encounter_id, 'PIH','3139',@locale);
+update temp_echo set systolic_bp = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_5085);
+update temp_echo set diastolic_bp = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_5086);
+update temp_echo set heart_rate = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_5087);
+update temp_echo set murmur = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_562, @locale);
+update temp_echo set NYHA_class = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_3139, @locale);
 
 -- Echocardiogram Consultation
-update temp_echo set left_ventricle_systolic_function = obs_value_coded_list(encounter_id, 'PIH','11994',@locale);
-update temp_echo set right_ventricle_dimension = obs_value_coded_list(encounter_id, 'PIH','11997',@locale);
-update temp_echo set mitral_valve = obs_value_coded_list(encounter_id, 'PIH','11998',@locale);
-update temp_echo set pericardium = obs_value_coded_list(encounter_id, 'PIH','3993',@locale);
-update temp_echo set inferior_vena_cava = obs_value_coded_list(encounter_id, 'PIH','11999',@locale);
-update temp_echo set left_ventricle_dimension = obs_value_coded_list(encounter_id, 'PIH','13595',@locale);
-update temp_echo set pulmonary_artery_systolic_pressure = obs_value_numeric(encounter_id, 'PIH','3991');
+update temp_echo set left_ventricle_systolic_function = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11994, @locale);
+update temp_echo set right_ventricle_dimension = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11997, @locale);
+update temp_echo set mitral_valve = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11998, @locale);
+update temp_echo set pericardium = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_3993, @locale);
+update temp_echo set inferior_vena_cava = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11999, @locale);
+update temp_echo set left_ventricle_dimension = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_13595, @locale);
+update temp_echo set pulmonary_artery_systolic_pressure = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_3991);
 
 -- diagnosis
-update temp_echo set disease_category = obs_value_coded_list(encounter_id, 'PIH','10529',@locale);
-update temp_echo set disease_category_other_comment = obs_value_text(encounter_id, 'PIH','11973');
+update temp_echo set disease_category = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_10529, @locale);
+update temp_echo set disease_category_other_comment = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_11973);
 
-update temp_echo set peripartum_cardiomyopathy_diagnosis =  IF(obs_single_value_coded(encounter_id, 'PIH','3064', 'PIH','3129') is not null, 1, 0);
-update temp_echo set ischemic_cardiomyopathy_diagnosis = IF(obs_single_value_coded(encounter_id, 'PIH','3064', 'CIEL','139529') is not null, 1, 0);
+update temp_echo set peripartum_cardiomyopathy_diagnosis =  IF(obs_single_value_coded_from_temp_using_concept_id(encounter_id, @c_pih_3064, @c_pih_3129) is not null, 1, 0);
+update temp_echo set ischemic_cardiomyopathy_diagnosis = IF(obs_single_value_coded_from_temp_using_concept_id(encounter_id, @c_pih_3064, @c_ciel_139529) is not null, 1, 0);
 
 -- study_results_changed_treatment_plan
 -- the latest entered obs (highest obs_id) if there is more than one
 set @c_pih_13594 = concept_from_mapping('PIH','13594');
-update temp_echo t left join (select encounter_id, max(obs_id) as obs_id from obs
-	where concept_id = @c_pih_13594 and voided = 0
-	group by encounter_id) o on t.encounter_id = o.encounter_id
-set study_results_changed_treatment_plan = value_coded_as_boolean(o.obs_id);
+drop temporary table if exists temp_echo_plan_changed;
+create temporary table temp_echo_plan_changed (encounter_id int primary key, obs_id int);
+insert into temp_echo_plan_changed(encounter_id, obs_id)
+select encounter_id, max(obs_id) from temp_obs
+where concept_id = @c_pih_13594
+group by encounter_id;
+
+update temp_echo t
+left join temp_echo_plan_changed l on l.encounter_id = t.encounter_id
+left join temp_obs o on o.obs_id = l.obs_id
+set study_results_changed_treatment_plan = case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end;
 
 -- study_results_changed_treatment_plan_comment 
-update temp_echo set study_results_changed_treatment_plan_comment  = obs_value_text(encounter_id, 'PIH','3407');
+update temp_echo set study_results_changed_treatment_plan_comment  = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_3407);
 
 
 
--- indexes
-update temp_echo set index_asc = encounter_index_asc(
-    encounter_id,
-    'Echocardiogram',
-    null,
-    null
-);
+-- indexes: position among the patient's echo encounters by encounter_datetime, date_created, encounter_id
+-- (as encounter_index_asc / encounter_index_desc, which count all non-voided encounters of type 'Echocardiogram')
+drop temporary table if exists temp_echo_order;
+create temporary table temp_echo_order (index (patient_id, encounter_datetime, date_created, encounter_id))
+select e.patient_id, e.encounter_datetime, e.date_created, e.encounter_id
+from encounter e
+inner join encounter_type et on et.encounter_type_id = e.encounter_type
+where e.voided = 0
+and et.name = 'Echocardiogram'
+and e.patient_id in (select patient_id from temp_echo_patient);
 
-update temp_echo set index_desc = encounter_index_desc(
-    encounter_id,
-    'Echocardiogram',
-    null,
-    null
-);
+update temp_echo t set index_asc =
+    (select count(*) from temp_echo_order c
+     where c.patient_id = t.patient_id
+       and (c.encounter_datetime < t.encounter_datetime
+            or (c.encounter_datetime = t.encounter_datetime and c.date_created < t.date_created)
+            or (c.encounter_datetime = t.encounter_datetime and c.date_created = t.date_created and c.encounter_id <= t.encounter_id)));
+
+update temp_echo t set index_desc =
+    (select count(*) from temp_echo_order c
+     where c.patient_id = t.patient_id
+       and (c.encounter_datetime > t.encounter_datetime
+            or (c.encounter_datetime = t.encounter_datetime and c.date_created > t.date_created)
+            or (c.encounter_datetime = t.encounter_datetime and c.date_created = t.date_created and c.encounter_id >= t.encounter_id)));
 
 -- heart failure
 set @diagnosis = concept_from_mapping('CIEL',1284);
@@ -173,6 +272,7 @@ drop temporary table if exists temp_heart_failure_final;
 create temporary table temp_heart_failure_final
 as
 select distinct(person_id) from temp_heart_failure_stage;
+create index temp_heart_failure_final_pi on temp_heart_failure_final(person_id);
 
 update temp_echo t inner join temp_heart_failure_final th on t.patient_id = th.person_id
 set heart_failure = 1;
