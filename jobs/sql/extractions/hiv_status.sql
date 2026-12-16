@@ -110,6 +110,21 @@ CREATE TEMPORARY TABLE temp_status_patients
  next_dispense_date        DATETIME,
  currently_late_for_pickup INT(1));
 
+-- the patients' HIV dispensing encounters, read once
+DROP TEMPORARY TABLE IF EXISTS temp_status_disp_enc;
+CREATE TEMPORARY TABLE temp_status_disp_enc
+(patient_id         INT(11),
+ encounter_datetime DATETIME,
+ encounter_id       INT(11),
+ INDEX temp_status_disp_enc_pi (patient_id, encounter_datetime, encounter_id),
+ INDEX temp_status_disp_enc_ei (encounter_id));
+INSERT INTO temp_status_disp_enc (patient_id, encounter_datetime, encounter_id)
+SELECT e.patient_id, e.encounter_datetime, e.encounter_id
+FROM encounter e
+INNER JOIN (SELECT DISTINCT patient_id FROM temp_status) p ON p.patient_id = e.patient_id
+WHERE e.voided = 0
+  AND e.encounter_type = @hivDispensingEncType;
+
 -- latestEnc() inlined: latest non-voided encounter of that type, by encounter_datetime
 -- zlemr() inlined: patient_identifier(patient_id, 'ZL EMR ID')
 INSERT INTO temp_status_patients (patient_id, emr_id, latest_dispense_enc_id)
@@ -119,20 +134,28 @@ SELECT p.patient_id,
          WHERE (it.name = 'ZL EMR ID' OR it.uuid = 'ZL EMR ID')
            AND i.voided = 0 AND i.patient_id = p.patient_id
          ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1),
-       (SELECT enc.encounter_id FROM encounter enc
-         WHERE enc.voided = 0 AND enc.patient_id = p.patient_id
-           AND enc.encounter_type = @hivDispensingEncType
-         ORDER BY enc.encounter_datetime DESC, enc.encounter_id DESC LIMIT 1)
+       (SELECT d.encounter_id FROM temp_status_disp_enc d
+         WHERE d.patient_id = p.patient_id
+         ORDER BY d.encounter_datetime DESC, d.encounter_id DESC LIMIT 1)
 FROM (SELECT DISTINCT patient_id FROM temp_status) p;
 
--- next dispensing date from that encounter (first matching obs, as the original join did)
+-- next dispensing date from that encounter (first matching obs, as the original join did), one grouped pass
+DROP TEMPORARY TABLE IF EXISTS temp_status_next_dispense;
+CREATE TEMPORARY TABLE temp_status_next_dispense
+(encounter_id INT(11) PRIMARY KEY,
+ obs_id       INT(11));
+INSERT INTO temp_status_next_dispense (encounter_id, obs_id)
+SELECT o.encounter_id, MIN(o.obs_id)
+FROM obs o
+INNER JOIN temp_status_disp_enc d ON d.encounter_id = o.encounter_id
+WHERE o.voided = 0
+  AND o.concept_id = @next_dispense_concept
+GROUP BY o.encounter_id;
+
 UPDATE temp_status_patients p
-SET p.next_dispense_date =
-    (SELECT o.value_datetime FROM obs o
-     WHERE o.encounter_id = p.latest_dispense_enc_id
-       AND o.voided = 0
-       AND o.concept_id = @next_dispense_concept
-     ORDER BY o.obs_id LIMIT 1);
+INNER JOIN temp_status_next_dispense n ON n.encounter_id = p.latest_dispense_enc_id
+INNER JOIN obs o ON o.obs_id = n.obs_id
+SET p.next_dispense_date = o.value_datetime;
 
 UPDATE temp_status_patients p
 SET p.currently_late_for_pickup =
