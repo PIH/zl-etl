@@ -106,26 +106,33 @@ latest_visited_facility         VARCHAR(255),
 index temp_j9_pid (patient_id)
 );
 
--- program_state inlined from currentProgramState() (same joins, filters and ORDER BY)
 -- facility_enrolled: the facility ('Health Facility Location' ancestor, via the
 -- locations view's site column) of the program enrollment location
-insert into temp_j9 (patient_id, mch_program_id, date_enrolled, date_completed, facility_enrolled, program_state)
-select pp.patient_id, pp.patient_program_id, pp.date_enrolled, pp.date_completed,
-       (select ls.site from locations ls where ls.location_id = pp.location_id),
-       concept_name(
-         (select pws.concept_id
-          from patient_state ps
-          inner join program_workflow_state pws on ps.state = pws.program_workflow_state_id
-                 and pws.program_workflow_id = @mchWorkflow
-          inner join patient_program pp2 on pp2.voided = 0 and pp2.patient_program_id = ps.patient_program_id
-          where ps.patient_program_id = pp.patient_program_id
-            and (ps.end_date is null or ps.end_date = pp2.date_completed)
-            and ps.voided = 0
-          order by ps.start_date desc, ps.patient_state_id desc limit 1),
-         @locale)
+insert into temp_j9 (patient_id, mch_program_id, date_enrolled, date_completed, facility_enrolled)
+select pp.patient_id, pp.patient_program_id, pp.date_enrolled, pp.date_completed, ls.site
 from patient_program pp
+left outer join locations ls on ls.location_id = pp.location_id
 where pp.program_id = @mchProgram
   and pp.voided = 0;
+
+-- program_state as currentProgramState() picks it (same joins, filters and ORDER BY): the candidate
+-- states copied once, then the latest picked per enrollment
+drop temporary table if exists temp_j9_states;
+create temporary table temp_j9_states
+select ps.patient_program_id, ps.patient_state_id, ps.start_date, pws.concept_id
+from patient_state ps
+inner join program_workflow_state pws on ps.state = pws.program_workflow_state_id
+       and pws.program_workflow_id = @mchWorkflow
+inner join patient_program pp2 on pp2.voided = 0 and pp2.patient_program_id = ps.patient_program_id
+       and pp2.program_id = @mchProgram
+where (ps.end_date is null or ps.end_date = pp2.date_completed)
+  and ps.voided = 0;
+create index temp_j9_states_ppi on temp_j9_states(patient_program_id, start_date, patient_state_id);
+
+update temp_j9 t
+set t.program_state = concept_name(
+    (select s.concept_id from temp_j9_states s where s.patient_program_id = t.mch_program_id
+     order by s.start_date desc, s.patient_state_id desc limit 1), @locale);
 
 -- enrollment keys, used by the grouped queries below
 -- (MySQL can't read temp_j9 inside a query that updates temp_j9)
@@ -141,13 +148,12 @@ select mch_program_id, patient_id, date_enrolled, ifnull(date_completed, @now)
 from temp_j9;
 
 -- ---------------------------------------------------------------
--- 2. Patient-level fields, ONE insert, no functions per row:
+-- 2. Patient-level fields, no functions per row: each pick reads candidate rows copied once into an
+--    indexed temp table, in the order of the function it replaces
 --    - age:      current_age_in_years() inlined
---    - address:  one join to the preferred non-voided address
---                (the 5 person_address_* functions each picked this same row)
---    - marital status / religion: latest obs on a registration encounter,
---                read straight from obs (no registration temp_obs needed)
---    - emr_id:   zlemr() inlined, used in the final select
+--    - address:  the preferred non-voided address (as the 5 person_address_* functions pick it)
+--    - marital status / religion: latest obs on a registration encounter
+--    - emr_id:   as zlemr(), used in the final select
 -- ---------------------------------------------------------------
 drop temporary table if exists temp_j9_patients;
 create temporary table temp_j9_patients
@@ -162,36 +168,83 @@ create temporary table temp_j9_patients
  marital_status            varchar(255),
  religion                  varchar(255));
 
-insert into temp_j9_patients
-select p.patient_id,
-       (select i.identifier from patient_identifier i
-         inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
-         where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
-           and i.voided = 0 and i.patient_id = p.patient_id
-         order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1),
-       TIMESTAMPDIFF(YEAR, pe.birthdate, @now),
-       a.state_province,
-       a.city_village,
-       a.address3,
-       a.address1,
-       a.address2,
-       concept_name(
-         (select o.value_coded from obs o
-           inner join encounter e on e.encounter_id = o.encounter_id
-                  and e.encounter_type = @reg_enc_id and e.voided = 0
-           where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @ms_id
-           order by o.obs_datetime desc, o.obs_id desc limit 1),
-         @locale),
-       -- BUG kept from the original so outputs match: religion was always NULL
-       -- (its update targeted temp_j9 instead of temp_j9_patients).
-       -- To fix, replace NULL with the same expression as marital status, using @r_id.
-       NULL
+insert into temp_j9_patients (patient_id, patient_age)
+select p.patient_id, TIMESTAMPDIFF(YEAR, pe.birthdate, @now)
 from (select distinct patient_id from temp_j9) p
-left join person pe on pe.person_id = p.patient_id
-left join person_address a on a.person_address_id =
-      (select a2.person_address_id from person_address a2
-       where a2.voided = 0 and a2.person_id = p.patient_id
-       order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1);
+left join person pe on pe.person_id = p.patient_id;
+
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_j9_emrids;
+create temporary table temp_j9_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_j9_patients) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_j9_emrids_k on temp_j9_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_j9_emrids_pick;
+create temporary table temp_j9_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_j9_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_j9_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_j9_patients where patient_id is not null) t;
+
+update temp_j9_patients x
+inner join temp_j9_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.emr_id = b.identifier;
+
+-- address: the preferred non-voided address (P4)
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_j9_address;
+create temporary table temp_j9_address
+select b.person_id as pick_key, b.person_address_id as pick_id, b.preferred, b.date_created
+from person_address b
+inner join (select distinct patient_id as pick_key from temp_j9_patients) t on t.pick_key = b.person_id
+where b.voided = 0;
+create index temp_j9_address_k on temp_j9_address(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_j9_address_pick;
+create temporary table temp_j9_address_pick (pick_key int primary key, pick_id int);
+insert into temp_j9_address_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_j9_address c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_j9_patients where patient_id is not null) t;
+
+update temp_j9_patients x
+inner join temp_j9_address_pick p on p.pick_key = x.patient_id
+inner join person_address b on b.person_address_id = p.pick_id
+set x.address_department = b.state_province,
+    x.address_commune = b.city_village,
+    x.address_section_communale = b.address3,
+    x.address_locality = b.address1,
+    x.address_street_landmark = b.address2;
+
+-- marital status: the latest obs on a registration encounter (obs_datetime, then obs_id)
+drop temporary table if exists temp_j9_reg_obs;
+create temporary table temp_j9_reg_obs
+select o.obs_id, o.person_id, o.concept_id, o.obs_datetime, o.value_coded
+from obs o
+inner join encounter e on e.encounter_id = o.encounter_id
+       and e.encounter_type = @reg_enc_id and e.voided = 0
+inner join temp_j9_patients p on p.patient_id = o.person_id
+where o.voided = 0
+  and o.concept_id in (@ms_id, @r_id);
+create index temp_j9_reg_obs_pc on temp_j9_reg_obs(person_id, concept_id, obs_datetime, obs_id);
+
+update temp_j9_patients p
+set p.marital_status = concept_name(
+    (select o.value_coded from temp_j9_reg_obs o
+     where o.person_id = p.patient_id and o.concept_id = @ms_id
+     order by o.obs_datetime desc, o.obs_id desc limit 1), @locale);
+
+-- BUG kept from the original so outputs match: religion was always NULL
+-- (its update targeted temp_j9 instead of temp_j9_patients).
+-- To fix, set it as marital status is set, using @r_id.
 
 update temp_j9 t
 inner join temp_j9_patients p on p.patient_id = t.patient_id
@@ -399,11 +452,12 @@ select k.mch_program_id,
                                   order by case when o.concept_id = @referral_type_id and o.value_coded = @other_id
                                   then o.comments end separator ' | '),
        group_concat(distinct case when o.concept_id = @referred_from_facility_id
-                                  then location_name(o.value_text) end
+                                  then rl.name end
                                   order by case when o.concept_id = @referred_from_facility_id
-                                  then location_name(o.value_text) end separator ' | ')
+                                  then rl.name end separator ' | ')
 from temp_j9_keys k
 inner join temp_obs o on o.person_id = k.patient_id
+left outer join location rl on o.concept_id = @referred_from_facility_id and rl.location_id = o.value_text
 where o.concept_id in (@type_opd_visit, @referral_type_id, @referred_from_facility_id)
   and o.obs_datetime >= k.date_enrolled
   and o.obs_datetime <= k.end_date
@@ -429,12 +483,20 @@ drop temporary table if exists temp_j9_latest_visit;
 create temporary table temp_j9_latest_visit
 (mch_program_id int primary key,
  location_id    int);
+-- the patients' MCH encounters copied once, then the latest in each enrollment window picked from them
+drop temporary table if exists temp_j9_mch_encounters;
+create temporary table temp_j9_mch_encounters
+select e.encounter_id, e.patient_id, e.encounter_datetime, e.location_id
+from encounter e
+inner join (select distinct patient_id from temp_j9_keys) k on k.patient_id = e.patient_id
+where e.voided = 0
+  and e.encounter_type in (@ob_gyn_enc_id, @mch_delivery_enc_id);
+create index temp_j9_mch_encounters_pd on temp_j9_mch_encounters(patient_id, encounter_datetime, encounter_id);
+
 insert into temp_j9_latest_visit
 select k.mch_program_id,
-       (select e.location_id from encounter e
+       (select e.location_id from temp_j9_mch_encounters e
         where e.patient_id = k.patient_id
-          and e.voided = 0
-          and e.encounter_type in (@ob_gyn_enc_id, @mch_delivery_enc_id)
           and e.encounter_datetime >= k.date_enrolled
           and e.encounter_datetime <= k.end_date
         order by e.encounter_datetime desc, e.encounter_id desc limit 1)
