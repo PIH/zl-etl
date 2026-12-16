@@ -229,8 +229,12 @@ CREATE TEMPORARY TABLE temp_covid_lab_antibody
             CONCEPT_NAME(concept_id, 'en'),
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
-        WHERE voided = 0
-          AND concept_id = @covid_165853 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
+        -- the latest entered result in each specimen set
+        INNER JOIN (SELECT MAX(o2.obs_id) AS latest_obs_id FROM obs o2
+                    WHERE o2.voided = 0 AND o2.concept_id = @covid_165853
+                    AND o2.obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set)
+                    GROUP BY o2.obs_group_id) latest ON latest.latest_obs_id = obs.obs_id
+        ORDER BY person_id
     );
 CREATE INDEX temp_covid_lab_antibody_og ON temp_covid_lab_antibody(obs_group_id);
 
@@ -248,8 +252,12 @@ CREATE TEMPORARY TABLE temp_covid_lab_antigen
             CONCEPT_NAME(concept_id, 'en'),
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
-        WHERE voided = 0
-          AND concept_id = @covid_165852 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
+        -- the latest entered result in each specimen set
+        INNER JOIN (SELECT MAX(o2.obs_id) AS latest_obs_id FROM obs o2
+                    WHERE o2.voided = 0 AND o2.concept_id = @covid_165852
+                    AND o2.obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set)
+                    GROUP BY o2.obs_group_id) latest ON latest.latest_obs_id = obs.obs_id
+        ORDER BY person_id
     );
 CREATE INDEX temp_covid_lab_antigen_og ON temp_covid_lab_antigen(obs_group_id);
 
@@ -267,8 +275,12 @@ CREATE TEMPORARY TABLE temp_covid_lab_pcr
             CONCEPT_NAME(concept_id, 'en'),
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
-        WHERE voided = 0
-          AND concept_id = @covid_165840 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
+        -- the latest entered result in each specimen set
+        INNER JOIN (SELECT MAX(o2.obs_id) AS latest_obs_id FROM obs o2
+                    WHERE o2.voided = 0 AND o2.concept_id = @covid_165840
+                    AND o2.obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set)
+                    GROUP BY o2.obs_group_id) latest ON latest.latest_obs_id = obs.obs_id
+        ORDER BY person_id
     );
 CREATE INDEX temp_covid_lab_pcr_og ON temp_covid_lab_pcr(obs_group_id);
 
@@ -286,8 +298,12 @@ CREATE TEMPORARY TABLE temp_covid_gene_expert
             CONCEPT_NAME(concept_id, 'en'),
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
-        WHERE voided = 0
-          AND concept_id = @covid_165865 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
+        -- the latest entered result in each specimen set
+        INNER JOIN (SELECT MAX(o2.obs_id) AS latest_obs_id FROM obs o2
+                    WHERE o2.voided = 0 AND o2.concept_id = @covid_165865
+                    AND o2.obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set)
+                    GROUP BY o2.obs_group_id) latest ON latest.latest_obs_id = obs.obs_id
+        ORDER BY person_id
     );
 CREATE INDEX temp_covid_gene_expert_og ON temp_covid_gene_expert(obs_group_id);
 
