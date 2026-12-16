@@ -229,8 +229,9 @@ inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
   and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set arv_1_med_short_name = concept_name(o.value_coded,'en'),
-    arv_1_med = drugName(o.value_drug);
+    arv_1_med = d.name;
 
 set @c_pih_3013 = concept_from_mapping('PIH','3013');
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
@@ -251,8 +252,9 @@ inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
   and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set arv_2_med_short_name = concept_name(o.value_coded,'en'),
-    arv_2_med = drugName(o.value_drug);
+    arv_2_med = d.name;
 
 set @c_pih_2848 = concept_from_mapping('PIH','2848');
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
@@ -273,8 +275,9 @@ inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
   and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set arv_3_med_short_name = concept_name(o.value_coded,'en'),
-    arv_3_med = drugName(o.value_drug);
+    arv_3_med = d.name;
 
 set @c_pih_13960 = concept_from_mapping('PIH','13960');
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
@@ -295,8 +298,9 @@ inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
   and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set b6_med_short_name = concept_name(o.value_coded,'en'),
-    b6_med = drugName(o.value_drug);
+    b6_med = d.name;
 
 set @c_pih_766 = concept_from_mapping('PIH','766');
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
@@ -317,8 +321,9 @@ inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
   and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set tms_1_med_short_name = concept_name(o.value_coded,'en'),
-    tms_1_med = drugName(o.value_drug);
+    tms_1_med = d.name;
 
 set @c_pih_3120 = concept_from_mapping('PIH','3120');
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
@@ -363,8 +368,9 @@ update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_1_obs_group_id
 	and l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set inh_1_med_short_name = concept_name(o.value_coded,'en'),
-    inh_1_med = drugName(o.value_drug);
+    inh_1_med = d.name;
 
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
@@ -391,8 +397,9 @@ update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_2_obs_group_id
 	and l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
+left outer join drug d on d.drug_id = o.value_drug
 set inh_2_med_short_name = concept_name(o.value_coded,'en'),
-    inh_2_med = drugName(o.value_drug);
+    inh_2_med = d.name;
 
 set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
@@ -444,7 +451,29 @@ drop temporary table if exists temp_emrids;
 create temporary table temp_emrids (patient_id int(11) primary key, emr_id varchar(50));
 insert into temp_emrids (patient_id)
 select distinct patient_id from temp_HIV_dispensing;
-update temp_emrids set emr_id = zlemr(patient_id);
+
+-- zlemr() inlined: the patients' ZL EMR IDs copied once, picked per patient
+drop temporary table if exists temp_disp_identifiers;
+create temporary table temp_disp_identifiers
+(patient_id            int(11),
+ preferred             tinyint,
+ date_created          datetime,
+ patient_identifier_id int(11),
+ identifier            varchar(50),
+ index temp_disp_identifiers_p (patient_id, preferred, date_created, patient_identifier_id));
+insert into temp_disp_identifiers (patient_id, preferred, date_created, patient_identifier_id, identifier)
+select i.patient_id, i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+from patient_identifier i
+inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
+inner join temp_emrids e on e.patient_id = i.patient_id
+where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
+  and i.voided = 0;
+
+update temp_emrids e
+set e.emr_id =
+      (select i.identifier from temp_disp_identifiers i
+        where i.patient_id = e.patient_id
+        order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 # final query
 Select
