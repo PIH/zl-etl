@@ -276,7 +276,7 @@ CREATE INDEX temp_stage_key_popn_msm_patient_id ON temp_stage_key_popn_msm (pati
 CREATE INDEX temp_stage_key_popn_msm_concept_id ON temp_stage_key_popn_msm (concept_id);
 
 INSERT INTO temp_stage_key_popn_msm(patient_id, encounter_date, concept_id)
-SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "160578") GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = @key_popn_msm GROUP BY patient_id;
 
 set @c_ciel_160578 = concept_from_mapping('CIEL','160578');
 UPDATE temp_stage_key_popn_msm msm INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_160578
@@ -299,7 +299,7 @@ CREATE INDEX temp_stage_key_popn_sw_patient_id ON temp_stage_key_popn_sw (patien
 CREATE INDEX temp_stage_key_popn_sw_concept_id ON temp_stage_key_popn_sw (concept_id);
 
 INSERT INTO temp_stage_key_popn_sw(patient_id, encounter_date, concept_id)
-SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","160579") GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = @key_popn_sw GROUP BY patient_id;
 
 set @c_ciel_160579 = concept_from_mapping('CIEL','160579');
 UPDATE temp_stage_key_popn_sw sw INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_160579
@@ -322,7 +322,7 @@ CREATE INDEX temp_stage_key_popn_pris_patient_id ON temp_stage_key_popn_pris (pa
 CREATE INDEX temp_stage_key_popn_pris_concept_id ON temp_stage_key_popn_pris (concept_id);
 
 INSERT INTO temp_stage_key_popn_pris(patient_id, encounter_date, concept_id)
-SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","156761") GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = @key_popn_pris GROUP BY patient_id;
 
 set @c_ciel_156761 = concept_from_mapping('CIEL','156761');
 UPDATE temp_stage_key_popn_pris pris INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_156761
@@ -345,7 +345,7 @@ CREATE INDEX temp_stage_key_popn_trans_patient_id ON temp_stage_key_popn_trans (
 CREATE INDEX temp_stage_key_popn_trans_concept_id ON temp_stage_key_popn_trans (concept_id);
 
 INSERT INTO temp_stage_key_popn_trans(patient_id, encounter_date, concept_id)
-SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("PIH","11561") GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = @key_popn_trans GROUP BY patient_id;
 
 set @c_pih_11561 = concept_from_mapping('PIH','11561');
 UPDATE temp_stage_key_popn_trans trans INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_pih_11561
@@ -368,7 +368,7 @@ CREATE INDEX temp_stage_key_popn_iv_patient_id ON temp_stage_key_popn_iv (patien
 CREATE INDEX temp_stage_key_popn_iv_concept_id ON temp_stage_key_popn_iv (concept_id);
 
 INSERT INTO temp_stage_key_popn_iv(patient_id, encounter_date, concept_id)
-SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "105") GROUP BY patient_id;
+SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = @key_popn_iv GROUP BY patient_id;
 
 set @c_ciel_105 = concept_from_mapping('CIEL','105');
 UPDATE temp_stage_key_popn_iv iv INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_105
@@ -436,9 +436,10 @@ CREATE TEMPORARY TABLE temp_ovc_parent(
 CREATE INDEX temp_ovc_parent_patient_id ON temp_ovc_parent (patient_id);
 CREATE INDEX temp_ovc_parent_encounter_id ON temp_ovc_parent (encounter_id);
 
+set @c_pih_contact_construct = CONCEPT_FROM_MAPPING('PIH', 'Contact construct');
 INSERT INTO temp_ovc_parent(patient_id, contact_construct_obs_id) 
 SELECT person_id, MAX(obs_id) FROM obs WHERE voided = 0
-AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Contact construct') 
+AND concept_id = @c_pih_contact_construct 
 AND encounter_id IN (SELECT encounter_id FROM encounter WHERE voided = 0 AND encounter_type = @ovc_baseline_encounter_type)
 GROUP BY person_id;
 
@@ -500,7 +501,6 @@ SELECT patient_id, MAX(encounter_id) FROM encounter WHERE encounter_id IN
 AND voided = 0
 GROUP BY patient_id;
 
-UPDATE temp_socio_economics t SET emr_id = PATIENT_IDENTIFIER(patient_id, METADATA_UUID('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
 UPDATE temp_socio_economics t SET socio_people_in_house = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'NUMBER OF PEOPLE WHO LIVE IN HOUSE INCLUDING PATIENT');
 UPDATE temp_socio_economics t SET socio_rooms_in_house = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'NUMBER OF ROOMS IN HOUSE');
 UPDATE temp_socio_economics t SET socio_roof_type = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', 'ROOF MATERIAL', 'en');
@@ -532,11 +532,11 @@ INSERT INTO temp_socio_hiv_intake (patient_id, encounter_id)
 SELECT patient_id, MAX(encounter_id) FROM encounter WHERE voided = 0 AND encounter_type = @hiv_initial_encounter_type
 GROUP BY patient_id;
 
-UPDATE temp_socio_economics t SET emr_id = PATIENT_IDENTIFIER(patient_id, METADATA_UUID('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
 
 -- note that I noticed that the following statements for socio indicators in the intake form were very slow.
 -- to alleviate this, I loaded all of the obs for the encounters in the "unhealthy habits" set into a smaller temp table.
 -- all of the columns are populated from that table 
+set @c_pih_11950 = concept_from_mapping('PIH','11950');
 DROP TEMPORARY TABLE IF EXISTS temp_hiv_intake_obs;
 create temporary table temp_hiv_intake_obs 
 select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text,o.value_datetime, o.comments 
@@ -544,7 +544,7 @@ from obs o
 inner join temp_socio_hiv_intake t on t.encounter_id = o.encounter_id
 where o.voided = 0
 and o.concept_id in
-	(select concept_id from concept_set cs where cs.concept_set =  concept_from_mapping('PIH','11950'))
+	(select concept_id from concept_set cs where cs.concept_set = @c_pih_11950)
 ;
 
 CREATE INDEX temp_hiv_intake_obs_ei ON temp_hiv_intake_obs (encounter_id);
@@ -686,8 +686,9 @@ person_id INT,
 next_visit_date DATETIME,
 days_late_to_visit DOUBLE
 );
+set @c_pih_return_visit_date = CONCEPT_FROM_MAPPING("PIH", "RETURN VISIT DATE");
 INSERT INTO temp_hiv_next_visit_date (person_id, next_visit_date)
-SELECT person_id, MAX(value_datetime) FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING("PIH", "RETURN VISIT DATE")
+SELECT person_id, MAX(value_datetime) FROM obs WHERE voided = 0 AND concept_id = @c_pih_return_visit_date
 AND encounter_id IN (SELECT encounter_id FROM encounter WHERE encounter_type IN (@hiv_initial_encounter_type, @hiv_followup_encounter_type) AND voided = 0) GROUP BY person_id;
 
 CREATE INDEX temp_hiv_next_visit_date_pid ON temp_hiv_next_visit_date(person_id);
@@ -706,9 +707,10 @@ hiv_diagnosis_date DATE
 CREATE INDEX temp_hiv_diagnosis_date_person_id ON temp_hiv_diagnosis_date (person_id);
 CREATE INDEX temp_hiv_diagnosis_date_encounter_id ON temp_hiv_diagnosis_date (encounter_id);
 
+set @c_ciel_164400 = CONCEPT_FROM_MAPPING('CIEL', '164400');
 INSERT INTO temp_hiv_diagnosis_date (person_id, encounter_id, hiv_diagnosis_date)
 SELECT person_id, encounter_id, DATE(MIN(value_datetime)) FROM obs WHERE voided = 0 AND
-concept_id = CONCEPT_FROM_MAPPING('CIEL', '164400') GROUP BY person_id;
+concept_id = @c_ciel_164400 GROUP BY person_id;
 
 DROP TABLE IF EXISTS temp_hiv_dispensing;
 CREATE TEMPORARY TABLE temp_hiv_dispensing
@@ -726,10 +728,11 @@ agent TEXT
 CREATE INDEX temp_hiv_dispensing_person_id ON temp_hiv_dispensing (person_id);
 CREATE INDEX temp_hiv_dispensing_latest_encounter ON temp_hiv_dispensing (latest_encounter);
 
+set @c_pih_1535 = CONCEPT_FROM_MAPPING('PIH', '1535');
 INSERT INTO temp_hiv_dispensing (person_id)
 SELECT person_id FROM 
 obs WHERE voided = 0 AND
-concept_id = CONCEPT_FROM_MAPPING('PIH', '1535') AND encounter_id IN (SELECT encounter_id FROM encounter
+concept_id = @c_pih_1535 AND encounter_id IN (SELECT encounter_id FROM encounter
 WHERE voided = 0 AND encounter_type = @hiv_dispensing_encounter)
 -- AND value_coded IN (CONCEPT_FROM_MAPPING('PIH', '3013') , CONCEPT_FROM_MAPPING('PIH', '2848'))
 GROUP BY person_id;
@@ -783,7 +786,7 @@ SELECT o.person_id, o.encounter_id, o.obs_group_id, o.value_coded, o.obs_datetim
 FROM obs o
 INNER JOIN encounter e ON e.encounter_id = o.encounter_id AND e.voided = 0 AND e.encounter_type = @hiv_dispensing_encounter
 WHERE o.voided = 0
-AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '1535')
+AND o.concept_id = @c_pih_1535
 AND o.value_coded IN (@arv1, @arv2, @arv3)
 ;
 create index temp_art_obs1 on temp_art_obs(person_id, obs_datetime);
@@ -940,24 +943,29 @@ PRIMARY KEY (tps_id)
 
 -- add Partner HIV status observations (currently captured on HIV CT Form)
 -- note that an answer of 'Partner Confirmed HIV+' is translated to 'positive' to match results from other observations below
+set @c_pih_partner_confirmed_hiv = concept_from_mapping('PIH','PARTNER CONFIRMED HIV+');
+set @positive_name = concept_name(concept_from_mapping('PIH','POSITIVE'), @locale);
+set @c_ciel_1436 = concept_from_mapping('CIEL','1436');
 insert into temp_partner_status(patient_id, status, status_datetime)
 select person_id,
 	CASE 
-		when o.value_coded = concept_from_mapping('PIH','PARTNER CONFIRMED HIV+') then concept_name(concept_from_mapping('PIH','POSITIVE'), @locale)
+		when o.value_coded = @c_pih_partner_confirmed_hiv then @positive_name
 		else concept_name(o.value_coded,@locale)
 	END,
 	o.obs_datetime  
 from obs o 
-where concept_id = concept_from_mapping('CIEL','1436')
+where concept_id = @c_ciel_1436
 and voided = 0
 order by o.obs_id
 ;
 
 -- add contact constructs where contact = partner/spouse
+set @c_pih_13265 = concept_from_mapping('PIH','13265');
+set @c_pih_5617 = concept_from_mapping('PIH','5617');
 insert into temp_partner_status(contact_construct_obs_group_id)
 select obs_group_id from obs o
-where concept_id = concept_from_mapping('PIH','13265')
-and o.value_coded = concept_from_mapping('PIH','5617')
+where concept_id = @c_pih_13265
+and o.value_coded = @c_pih_5617
 and voided = 0
 order by o.obs_id
 ;
