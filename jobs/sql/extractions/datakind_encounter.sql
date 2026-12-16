@@ -47,55 +47,6 @@ INNER JOIN locations l ON l.location_id = v.location_id
 SET t.visit_location = l.location_name,
     t.site = l.location_name;
 
-/*
--- index asc
-DROP TEMPORARY TABLE IF EXISTS temp_datakind_index_asc;
-CREATE TEMPORARY TABLE temp_datakind_index_asc
-(
-    SELECT
-            patient_id,
-            encounter_id,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_id,
-            encounter_id,
-            @u:= patient_id
-      FROM temp_datakind_enc,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, encounter_id ASC
-        ) index_ascending );
-
--- index
-CREATE INDEX temp_datakind_index_asc_patientid ON temp_datakind_index_asc(patient_id);
-CREATE INDEX temp_datakind_index_asc_encounterid ON temp_datakind_index_asc(encounter_id);
-CREATE INDEX temp_datakind_index_asc_indexasc ON temp_datakind_index_asc(index_asc);
-
--- index desc
-DROP TEMPORARY TABLE IF EXISTS temp_datakind_index_desc;
-CREATE TEMPORARY TABLE temp_datakind_index_desc
-(
-    SELECT
-            patient_id,
-            encounter_id,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_id,
-            encounter_id,
-            @u:= patient_id
-      FROM temp_datakind_enc,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, encounter_id DESC
-        ) index_descending );
-
--- indexes
-CREATE INDEX temp_datakind_index_desc_patientid ON temp_datakind_index_desc(patient_id);
-CREATE INDEX temp_datakind_index_desc_encounterid ON temp_datakind_index_desc(encounter_id);
-CREATE INDEX temp_datakind_index_desc_indexasc ON temp_datakind_index_desc(index_desc);
-*/
 SELECT
 concat(@partition,'-',t.patient_id),
     concat(@partition,'-',t.encounter_id),
