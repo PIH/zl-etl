@@ -219,7 +219,7 @@ set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_pathology t
 inner join (select encounter_id, max(obs_id) obs_id from temp_obs
 	where voided = 0
-	and concept_id = concept_from_mapping ('PIH','7818')
+	and concept_id = @specimen_sent_id
 	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
 inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston = 
@@ -232,7 +232,7 @@ update temp_pathology t
 inner join (select encounter_id, max(obs_id) obs_id from temp_obs
 	where voided = 0
 	and obs_group_id is null -- the "sent to Boston" data is not in a construct, like "sent to PAP" data is 
-	and concept_id = concept_from_mapping ('PIH','14239')
+	and concept_id = @specimen_sent_date_id
 	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
 inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston_date = o.value_datetime  ;
@@ -298,7 +298,7 @@ set results_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH','10783');
 update temp_pathology t
 inner join (select encounter_id, max(obs_id) obs_id from temp_obs
 	where voided = 0
-	and concept_id = concept_from_mapping ('PIH','7907')
+	and concept_id = @results_note_id
 	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
 inner join obs o on o.obs_id = l.obs_id
 set t.results_note = o.value_text ;
