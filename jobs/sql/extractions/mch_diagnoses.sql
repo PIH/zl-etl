@@ -110,10 +110,12 @@ update temp_mch_diagnoses set provider = provider(encounter_id);
 
 update temp_mch_diagnoses t set t.dx_order = (select concept_name(o.value_coded, @locale) 
 from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','7537') and t.obs_group_id = o.obs_group_id
+order by o.obs_id desc limit 1
 );
 
 update temp_mch_diagnoses t set t.certainty = (select concept_name(o.value_coded, @locale) 
 from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','1379') and t.obs_group_id = o.obs_group_id
+order by o.obs_id desc limit 1
 );
 
 update temp_mch_diagnoses set icd10_code = retrieveicd10(diagnosis_concept);
