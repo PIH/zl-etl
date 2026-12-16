@@ -14,9 +14,9 @@ SELECT
     e.encounter_datetime 'encounter_datetime',
     ENCOUNTER_TYPE_NAME(e.encounter_id) 'encounter_type',
     ENCOUNTER_LOCATION_NAME(e.encounter_id) 'encounter_location',
-    NULL 'site',
+    CAST(NULL AS CHAR(255)) 'site',
     e.visit_id,
-    NULL 'visit_location',
+    CAST(NULL AS CHAR(255)) 'visit_location',
     PROVIDER(e.encounter_id) 'provider',
     date_created 'date_entered',
     username(creator) 'user_entered',
@@ -113,6 +113,6 @@ concat(@partition,'-',t.patient_id),
     null as index_asc,
     null as index_desc
 FROM temp_datakind_enc t
---JOIN temp_datakind_index_asc td ON t.encounter_id = td.encounter_id
---JOIN temp_datakind_index_desc te ON t.encounter_id = te.encounter_id
+-- JOIN temp_datakind_index_asc td ON t.encounter_id = td.encounter_id
+-- JOIN temp_datakind_index_desc te ON t.encounter_id = te.encounter_id
 ;
