@@ -448,6 +448,7 @@ UPDATE echo_summary_table t
 INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
 	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
 	WHERE o.voided = 0
+	AND o.concept_id = @diagnosis
 	AND o.value_coded in (@pre_hypertension,@mild_hypertension,@hypertensive_crisis,@hypertension,@uncontrolled_hypertension,@severe_uncontrolled_hypertension)) x ON x.person_id = t.patient_id
 SET t.hypertension = TRUE;
 
@@ -471,6 +472,7 @@ UPDATE echo_summary_table t
 INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
 	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
 	WHERE o.voided = 0
+	AND o.concept_id = @diagnosis
 	AND o.value_coded in (@intermittent_asthma,	@moderate_persistent_asthma,	@severe_persistent_asthma,	@mild_persistent_asthma,	@severe_uncontrolled_asthma,	@asthma,	@severe_asthma,	@asthma_exacerbation,	@mild_intermittent_asthma,	@asthma_night_symptoms)) x ON x.person_id = t.patient_id
 SET t.asthma = TRUE;
 
@@ -487,6 +489,7 @@ UPDATE echo_summary_table t
 INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
 	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
 	WHERE o.voided = 0
+	AND o.concept_id = @diagnosis
 	AND o.value_coded in (@sickle_cell_anemia,  @sickle_cell_anemia_with_crisis, @sickle_cell_anemia_without_crisis)) x ON x.person_id = t.patient_id
 SET t.sickle_cell = TRUE;
 
@@ -501,6 +504,7 @@ UPDATE echo_summary_table t
 INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
 	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
 	WHERE o.voided = 0
+	AND o.concept_id = @diagnosis
 	AND o.value_coded = @copd) x ON x.person_id = t.patient_id
 SET t.copd = TRUE;
 
