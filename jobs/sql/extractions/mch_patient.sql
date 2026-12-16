@@ -24,8 +24,8 @@ CREATE TEMPORARY TABLE temp_od_encounters
     program_treatment_type          VARCHAR(255)
 );
 
-INSERT INTO temp_od_encounters(patient_id, last_encounter_date, mch_emr_id)
-SELECT patient_id,  MAX(encounter_datetime), ZLEMR(e.patient_id)
+INSERT INTO temp_od_encounters(patient_id, last_encounter_date)
+SELECT patient_id,  MAX(encounter_datetime)
 FROM encounter e WHERE e.voided = 0 AND e.encounter_type IN (@mch_encounter, @delivery) GROUP BY e.patient_id;
 
 CREATE INDEX tode_pid ON temp_od_encounters(patient_id);
@@ -158,7 +158,6 @@ SET t.initial_enrollment_location =
      WHERE e.patient_id = t.patient_id
      ORDER BY e.date_enrolled DESC, e.patient_program_id DESC LIMIT 1);
 
-UPDATE temp_mch_prg  SET mch_emr_id = ZLEMR(patient_id);
 
 # combine the above 2 temp tables
 DROP TEMPORARY TABLE IF EXISTS temp_final_mch;
@@ -209,6 +208,22 @@ SELECT patient_id, mch_emr_id, last_encounter_id, initial_enrollment_location, l
 FROM temp_final_mch;
 
 CREATE INDEX tmp_pid ON temp_mch_patient(patient_id);
+
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_mch_patient_emrids;
+create temporary table temp_mch_patient_emrids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_patient_emrids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_patient) t;
+
+update temp_mch_patient x
+inner join temp_mch_patient_emrids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.mch_emr_id = i.identifier;
 
 ## Delete test patients
 DELETE FROM temp_mch_patient WHERE
@@ -302,7 +317,21 @@ UPDATE temp_mch_patient tm SET age_cat_1 =  CASE WHEN tm.age < 10 THEN "Group 1"
     END;
 
 # Dossier Number
-UPDATE temp_mch_patient tm SET tm.dossier_id = dosId(tm.patient_id);
+-- Dossier number (e66645eb-03a8-4991-b4ce-e87318e37566) as dosId() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_mch_patient_dosids;
+create temporary table temp_mch_patient_dosids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_patient_dosids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566')
+     order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_patient) t;
+
+update temp_mch_patient x
+inner join temp_mch_patient_dosids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.dossier_id = i.identifier;
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
 -- the latest entered Health Center attribute (highest person_attribute_id) (P10)
