@@ -101,12 +101,21 @@ create index temp_mch_diagnoses_ei on temp_mch_diagnoses(encounter_id);
 create index temp_mch_diagnoses_pi on temp_mch_diagnoses(patient_id);
 create index temp_mch_diagnoses_ogi on temp_mch_diagnoses(obs_group_id);
 
--- emr id once per patient
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
 drop temporary table if exists temp_mch_diagnoses_emrids;
-create temporary table temp_mch_diagnoses_emrids (patient_id int primary key, emr_id varchar(50));
-insert into temp_mch_diagnoses_emrids (patient_id) select distinct patient_id from temp_mch_diagnoses;
-update temp_mch_diagnoses_emrids set emr_id = zlemr(patient_id);
-update temp_mch_diagnoses tm inner join temp_mch_diagnoses_emrids i on i.patient_id = tm.patient_id set tm.emr_id = i.emr_id;
+create temporary table temp_mch_diagnoses_emrids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_diagnoses_emrids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_diagnoses) t;
+
+update temp_mch_diagnoses x
+inner join temp_mch_diagnoses_emrids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.emr_id = i.identifier;
 
 update temp_mch_diagnoses tm
 inner join encounter e on e.voided = 0 and tm.encounter_id = e.encounter_id
@@ -120,16 +129,23 @@ update temp_mch_diagnoses t
 inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
--- entered_by: the encounter creator's name (as encounter_creator_name()), once per user
+-- entered_by: the encounter creator's name as encounter_creator_name() / person_name_of_user() pick it
+-- (preferred, then latest entered), found once per user
 drop temporary table if exists temp_mch_diagnoses_users;
-create temporary table temp_mch_diagnoses_users (user_id int primary key, user_name text);
-insert into temp_mch_diagnoses_users (user_id)
-select distinct e.creator from temp_mch_diagnoses t inner join encounter e on e.encounter_id = t.encounter_id;
-update temp_mch_diagnoses_users set user_name = person_name_of_user(user_id);
+create temporary table temp_mch_diagnoses_users (user_id int primary key, person_name_id int);
+insert into temp_mch_diagnoses_users (user_id, person_name_id)
+select u.user_id,
+    (select pn.person_name_id from person_name pn
+     where pn.person_id = u.person_id and pn.voided = 0
+     order by pn.preferred desc, pn.date_created desc, pn.person_name_id desc limit 1)
+from users u
+inner join (select distinct e.creator from temp_mch_diagnoses t inner join encounter e on e.encounter_id = t.encounter_id) c
+    on c.creator = u.user_id;
 update temp_mch_diagnoses t
 inner join encounter e on e.encounter_id = t.encounter_id
 inner join temp_mch_diagnoses_users u on u.user_id = e.creator
-set t.entered_by = u.user_name;
+inner join person_name pn on pn.person_name_id = u.person_name_id
+set t.entered_by = concat(pn.given_name, ' ', pn.family_name);
 
 -- provider: as provider(), the first non-voided encounter provider (by encounter_provider_id) that has a
 -- non-voided name, named by that person's first non-voided name; once per encounter
