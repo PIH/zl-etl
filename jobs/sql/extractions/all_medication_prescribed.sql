@@ -116,11 +116,25 @@ drop temporary table if exists temp_mo_emr;
 create temporary table temp_mo_emr
 (patient_id int(11) primary key,
  emr_id     varchar(50));
-insert into temp_mo_emr
-select p.patient_id, PATIENT_IDENTIFIER(p.patient_id, @primary_id_type)
+insert into temp_mo_emr (patient_id)
+select p.patient_id
 from (select patient_id from temp_obs_base
       union
       select patient_id from temp_order_base) p;
+
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_mo_emr_ids;
+create temporary table temp_mo_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_mo_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = @primary_id_type or pit.uuid = @primary_id_type)
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_mo_emr);
+
+update temp_mo_emr t set t.emr_id = (select i.identifier from temp_mo_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- encounter-level info, once per encounter (both sources)
 -- visit_id / location_id only from non-voided encounters, as before
@@ -150,7 +164,18 @@ create temporary table temp_mo_users
  user_entered varchar(255));
 insert into temp_mo_users (creator)
 select distinct creator from temp_mo_enc where creator is not null;
-update temp_mo_users set user_entered = person_name_of_user(creator);
+-- user names as person_name_of_user(): the user's non-voided names, preferred then latest created then highest id
+drop temporary table if exists temp_mo_user_names;
+create temporary table temp_mo_user_names
+(person_name_id int primary key, user_id int, preferred tinyint(1), date_created datetime, given_name varchar(50), family_name varchar(50),
+ index temp_mo_user_names_pick (user_id, preferred, date_created, person_name_id))
+select pn.person_name_id, u.user_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0
+  and u.user_id in (select creator from temp_mo_users);
+
+update temp_mo_users t set t.user_entered = (select concat(n.given_name, ' ', n.family_name) from temp_mo_user_names n where n.user_id = t.creator order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 update temp_mo_enc en
 inner join temp_mo_users u on u.creator = en.creator
@@ -233,7 +258,7 @@ create temporary table temp_mo_enc_types
 (encounter_type_id int(11) primary key,
  encounter_type    varchar(255));
 insert into temp_mo_enc_types
-select encounter_type_id, encounter_type_name_from_id(encounter_type_id) from encounter_type;
+select encounter_type_id, name from encounter_type;
 
 -- drug name + openboxes code
 drop temporary table if exists temp_mo_drugs;
@@ -241,8 +266,20 @@ create temporary table temp_mo_drugs
 (drug_id      int(11) primary key,
  drug_name    text,
  product_code varchar(255));
-insert into temp_mo_drugs
-select drug_id, drugName(drug_id), openboxesCode(drug_id) from drug;
+insert into temp_mo_drugs (drug_id, drug_name)
+select drug_id, name from drug;
+
+-- OpenBoxes code as openboxesCode(): term of the drug's first (lowest id) SAME-AS OpenBoxes mapping to a non-retired term
+update temp_mo_drugs t
+inner join (select drm.drug_id, min(drm.drug_reference_map_id) as drug_reference_map_id
+            from drug_reference_map drm
+            inner join concept_reference_term crt on crt.concept_reference_term_id = drm.term_id and crt.retired = 0
+            inner join concept_reference_source crs on crs.concept_source_id = crt.concept_source_id and crs.name = 'OpenBoxes'
+            inner join concept_map_type cmt on cmt.concept_map_type_id = drm.concept_map_type and cmt.name = 'SAME-AS'
+            group by drm.drug_id) m on m.drug_id = t.drug_id
+inner join drug_reference_map drm on drm.drug_reference_map_id = m.drug_reference_map_id
+inner join concept_reference_term crt on crt.concept_reference_term_id = drm.term_id
+set t.product_code = crt.code;
 
 -- order frequency names
 drop temporary table if exists temp_mo_freq;
