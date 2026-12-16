@@ -42,8 +42,26 @@ from (select ob.order_id, min(ob.obs_id) as obs_id
 inner join obs o on o.obs_id = f.obs_id;
 
 -- results per specimen encounter. The *_from_temp functions are inlined as
--- subqueries on obs (same filters and ORDER BY ... LIMIT 1), so the temp_obs
--- table and one function call per row per column are no longer needed.
+-- picks (same filters and ORDER BY ... LIMIT 1) from one indexed copy of the
+-- encounters' result obs, read once.
+drop temporary table if exists temp_vl_encounters;
+create temporary table temp_vl_encounters (encounter_id int(11) primary key);
+insert into temp_vl_encounters
+select encounter_id from temp_vl_order_specimen
+where encounter_id is not null      -- a result obs can have no encounter; its key can't be NULL
+union
+select encounter_id from obs
+where voided = 0 and concept_id = @vl_construct and encounter_id is not null;
+
+drop temporary table if exists temp_vl_obs;
+create temporary table temp_vl_obs
+select o.obs_id, o.encounter_id, o.concept_id, o.value_coded, o.value_numeric, o.value_datetime, o.obs_datetime, o.date_created
+from obs o
+inner join temp_vl_encounters e on e.encounter_id = o.encounter_id
+where o.voided = 0
+  and o.concept_id in (@collDateEst, @testResultsDate, @specNumber, @vlCoded, @vlNumeric, @lowLimit);
+create index temp_vl_obs_ec on temp_vl_obs (encounter_id, concept_id);
+
 drop temporary table if exists temp_vl_specimen;
 create temporary table temp_vl_specimen
 (encounter_id           int(11) primary key,
@@ -54,37 +72,51 @@ create temporary table temp_vl_specimen
  coded_concept_id       int(11),
  viral_load             double,
  ldl_value              double);
-insert into temp_vl_specimen
-select x.encounter_id,
-       (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
-          from obs o where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @collDateEst),
-       (select o.value_datetime from obs o
-          where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @testResultsDate
-          order by o.date_created desc, o.obs_id desc limit 1),
-       -- NOTE: kept as in the original, which reads value_datetime for the specimen
-       -- number (obs_value_datetime_from_temp_...), so this is normally NULL
-       (select o.value_datetime from obs o
-          where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @specNumber
-          order by o.date_created desc, o.obs_id desc limit 1),
-       concept_name(
-         (select o.value_coded from obs o
-            where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @vlCoded
-            order by o.obs_datetime desc, o.obs_id desc limit 1),
-         @locale),
-       (select o.value_coded from obs o
-          where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @vlCoded
-          order by o.obs_datetime desc, o.obs_id desc limit 1),
-       (select o.value_numeric from obs o
-          where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @vlNumeric
-          order by o.date_created desc, o.obs_id desc limit 1),
-       (select o.value_numeric from obs o
-          where o.voided = 0 and o.encounter_id = x.encounter_id and o.concept_id = @lowLimit
-          order by o.date_created desc, o.obs_id desc limit 1)
-from (select encounter_id from temp_vl_order_specimen
-      where encounter_id is not null      -- a result obs can have no encounter; its key can't be NULL
-      union
-      select encounter_id from obs
-      where voided = 0 and concept_id = @vl_construct and encounter_id is not null) x;
+insert into temp_vl_specimen (encounter_id)
+select encounter_id from temp_vl_encounters;
+
+drop temporary table if exists temp_vl_sample_estimated;
+create temporary table temp_vl_sample_estimated (encounter_id int(11) primary key, answers text);
+insert into temp_vl_sample_estimated
+select o.encounter_id,
+       group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+from temp_vl_obs o
+where o.concept_id = @collDateEst
+group by o.encounter_id;
+
+update temp_vl_specimen x
+inner join temp_vl_sample_estimated e on e.encounter_id = x.encounter_id
+set x.sample_date_estimated = e.answers;
+
+update temp_vl_specimen x set result_date =
+       (select o.value_datetime from temp_vl_obs o
+          where o.encounter_id = x.encounter_id and o.concept_id = @testResultsDate
+          order by o.date_created desc, o.obs_id desc limit 1);
+
+-- NOTE: kept as in the original, which reads value_datetime for the specimen
+-- number (obs_value_datetime_from_temp_...), so this is normally NULL
+update temp_vl_specimen x set specimen_number =
+       (select o.value_datetime from temp_vl_obs o
+          where o.encounter_id = x.encounter_id and o.concept_id = @specNumber
+          order by o.date_created desc, o.obs_id desc limit 1);
+
+update temp_vl_specimen x set coded_concept_id =
+       (select o.value_coded from temp_vl_obs o
+          where o.encounter_id = x.encounter_id and o.concept_id = @vlCoded
+          order by o.obs_datetime desc, o.obs_id desc limit 1);
+
+update temp_vl_specimen x set coded_results = concept_name(x.coded_concept_id, @locale)
+where x.coded_concept_id is not null;
+
+update temp_vl_specimen x set viral_load =
+       (select o.value_numeric from temp_vl_obs o
+          where o.encounter_id = x.encounter_id and o.concept_id = @vlNumeric
+          order by o.date_created desc, o.obs_id desc limit 1);
+
+update temp_vl_specimen x set ldl_value =
+       (select o.value_numeric from temp_vl_obs o
+          where o.encounter_id = x.encounter_id and o.concept_id = @lowLimit
+          order by o.date_created desc, o.obs_id desc limit 1);
 
 -- user names (once per user)
 drop temporary table if exists temp_vl_users;
