@@ -45,16 +45,42 @@ delivery_datetime  DATETIME
 );
 
 INSERT INTO temp_mch_birth_encounter(patient_id, encounter_id, encounter_datetime, date_entered, user_entered)
-SELECT patient_id, encounter_id, encounter_datetime, date_created, username(creator)
-FROM encounter WHERE voided = 0 AND encounter_type = @delivery_encounter_type;
+SELECT e.patient_id, e.encounter_id, e.encounter_datetime, e.date_created, ifnull(u.username, u.system_id)
+FROM encounter e
+LEFT OUTER JOIN users u ON u.user_id = e.creator
+WHERE e.voided = 0 AND e.encounter_type = @delivery_encounter_type;
+
+create index temp_mch_birth_encounter_ei on temp_mch_birth_encounter(encounter_id);
+create index temp_mch_birth_encounter_pi on temp_mch_birth_encounter(patient_id);
+
+-- emr id once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_mch_birth_emrids;
+CREATE TEMPORARY TABLE temp_mch_birth_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_mch_birth_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_mch_birth_encounter;
+UPDATE temp_mch_birth_emrids SET emr_id = zlemr(patient_id);
 
 update temp_mch_birth_encounter t
-set emr_id = zlemr(t.patient_id);
+inner join temp_mch_birth_emrids i on i.patient_id = t.patient_id
+set t.emr_id = i.emr_id;
 
+DROP TEMPORARY TABLE IF EXISTS temp_obs;
+create temporary table temp_obs 
+select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, 
+o.value_text,o.value_datetime, o.comments, o.date_created, o.obs_datetime
+from obs o
+inner join temp_mch_birth_encounter t on t.encounter_id = o.encounter_id
+where o.voided = 0;
+
+create index temp_obs_obs_oi on temp_obs(obs_id);
+create index temp_obs_obs_ogi on temp_obs(obs_group_id, concept_id);
+create index temp_obs_obs_ei on temp_obs(encounter_id, concept_id);
+
+set @c_pih_5599 = concept_from_mapping('PIH','5599');
 update temp_mch_birth_encounter t
-set delivery_datetime = obs_value_datetime(encounter_id, 'PIH','5599');
+set delivery_datetime = obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_5599);
 
 -- birth-level columns
+set @c_pih_13555 = concept_from_mapping('PIH','13555');
 insert into temp_mch_birth(
 	patient_id,
 	emr_id,
@@ -73,21 +99,12 @@ select
 	e.user_entered,
 	e.delivery_datetime,
 	o.obs_id 
-from obs o 
+from temp_obs o 
 inner join temp_mch_birth_encounter e on e.encounter_id = o.encounter_id 
-where concept_id = concept_from_mapping('PIH','13555')
-and voided = 0;
+where o.concept_id = @c_pih_13555;
 
-DROP TEMPORARY TABLE IF EXISTS temp_obs;
-create temporary table temp_obs 
-select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, 
-o.value_text,o.value_datetime, o.comments, o.date_created
-from obs o
-inner join temp_mch_birth_encounter t on t.encounter_id = o.encounter_id
-where o.voided = 0;
-
-create index temp_obs_obs_oi on temp_obs(obs_id);
-create index temp_obs_obs_ogi on temp_obs(obs_group_id);
+create index temp_mch_birth_ei on temp_mch_birth(encounter_id);
+create index temp_mch_birth_ogi on temp_mch_birth(birth_obs_group_id);
 
 DROP TEMPORARY TABLE IF EXISTS temp_mch_birth_dup;
 CREATE TEMPORARY TABLE temp_mch_birth_dup
@@ -99,13 +116,27 @@ create index temp_mch_birth_dup_c1 on temp_mch_birth_dup(encounter_id,birth_obs_
 UPDATE temp_mch_birth t SET multiples = (SELECT COUNT(birth_obs_group_id) FROM temp_mch_birth_dup t2 WHERE t2.encounter_id = t.encounter_id);
 UPDATE temp_mch_birth t SET birth_number = t.multiples - (select count(*) from temp_mch_birth_dup t2 where t2.encounter_id = t.encounter_id and t2.birth_obs_group_id > t.birth_obs_group_id);
 
-UPDATE temp_mch_birth SET birth_outcome = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'CIEL','161033',@locale);
-UPDATE temp_mch_birth SET birth_weight = obs_from_group_id_value_numeric_from_temp(birth_obs_group_id,'CIEL','5916');
-UPDATE temp_mch_birth SET birth_apgar = obs_from_group_id_value_numeric_from_temp(birth_obs_group_id,'CIEL','1504');
-UPDATE temp_mch_birth SET birth_neonatal_resuscitation = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'CIEL','162131',@locale);
-UPDATE temp_mch_birth SET birth_macerated_fetus = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'CIEL','135437',@locale);
+-- group members read from the indexed temp_obs, concepts in variables; a coded list as
+-- obs_from_group_id_value_coded_list_from_temp() builds it, a number as obs_from_group_id_value_numeric() picks it
+set @c_ciel_161033 = concept_from_mapping('CIEL','161033');
+set @c_ciel_5916 = concept_from_mapping('CIEL','5916');
+set @c_ciel_1504 = concept_from_mapping('CIEL','1504');
+set @c_ciel_162131 = concept_from_mapping('CIEL','162131');
+set @c_ciel_135437 = concept_from_mapping('CIEL','135437');
+set @c_pih_11663 = concept_from_mapping('PIH','11663');
+UPDATE temp_mch_birth SET birth_outcome = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_ciel_161033);
+UPDATE temp_mch_birth SET birth_weight = (select o.value_numeric from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_ciel_5916
+     order by o.obs_datetime desc, o.obs_id desc limit 1);
+UPDATE temp_mch_birth SET birth_apgar = (select o.value_numeric from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_ciel_1504
+     order by o.obs_datetime desc, o.obs_id desc limit 1);
+UPDATE temp_mch_birth SET birth_neonatal_resuscitation = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_ciel_162131);
+UPDATE temp_mch_birth SET birth_macerated_fetus = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_ciel_135437);
 
-update temp_mch_birth set Type_of_delivery = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','11663',@locale);
+update temp_mch_birth set Type_of_delivery = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_pih_11663);
 -- note in older versions of the form, Type of Delivery is saved outside of a obs group
 -- so the following will populate Type_of_delivery in these cases:
 set @type_of_delivery = concept_from_mapping('PIH','11663');
@@ -120,11 +151,12 @@ inner join
  set t.Type_of_delivery = et.type_of_delivery
  where t.Type_of_delivery is null;
 
-update temp_mch_birth t set c_section_maternal_reasons = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','13571',@locale);
+set @c_pih_13571 = concept_from_mapping('PIH','13571');
+update temp_mch_birth t set c_section_maternal_reasons = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_pih_13571);
 
 -- TO DO: the following could use obs_from_group_id_comment_from_temp function but that function needs to be rewritten
 -- to pass in an answer in addition to the question.  this will involve changing wherever that function is used
-set @c_pih_13571 = concept_from_mapping('PIH','13571');
 set @c_pih_5622 = concept_from_mapping('PIH','5622');
 update temp_mch_birth t 
 inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
@@ -134,8 +166,9 @@ inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
 inner join obs o on o.obs_id = l.obs_id
 set  other_c_section_maternal_reasons = o.comments;
 
-update temp_mch_birth t set c_section_fetal_reasons = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','13572',@locale);
 set @c_pih_13572 = concept_from_mapping('PIH','13572');
+update temp_mch_birth t set c_section_fetal_reasons = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_pih_13572);
 set @c_pih_5622 = concept_from_mapping('PIH','5622');
 update temp_mch_birth t 
 inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
@@ -145,8 +178,9 @@ inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
 inner join obs o on o.obs_id = l.obs_id
 set  other_c_section_fetal_reason = o.comments;
 
-update temp_mch_birth t set c_section_obstetrical_reasons   = obs_from_group_id_value_coded_list_from_temp(birth_obs_group_id,'PIH','13573',@locale);
 set @c_pih_13573 = concept_from_mapping('PIH','13573');
+update temp_mch_birth t set c_section_obstetrical_reasons   = (select group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+     from temp_obs o where o.obs_group_id = birth_obs_group_id and o.concept_id = @c_pih_13573);
 set @c_pih_5622 = concept_from_mapping('PIH','5622');
 update temp_mch_birth t 
 inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
@@ -160,6 +194,8 @@ set  other_c_section_obstetrical_reason = o.comments;
 update temp_mch_birth t
 inner join encounter e on e.encounter_id = t.encounter_id
 set t.visit_id = e.visit_id;
+
+create index temp_mch_birth_vi on temp_mch_birth(visit_id);
 
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 update temp_mch_birth t
