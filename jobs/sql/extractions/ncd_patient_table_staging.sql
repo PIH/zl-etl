@@ -369,9 +369,16 @@ order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 
 -- ------------------------------------- heart failure imoerdable ------------------------------------------------------------------------------------
- UPDATE ncd_patient_table tt 
-SET  tt.heart_failure_improbable =( 
- SELECT CASE WHEN NOT obs_value_coded_list(tt.patient_id, 'PIH','11926',@locale) IS NULL THEN TRUE ELSE FALSE END AS heart_failure_improbable);
+-- true if any of the patient's NCD encounters records PIH 11926
+set @c_pih_11926 = concept_from_mapping('PIH','11926');
+UPDATE ncd_patient_table tt 
+SET  tt.heart_failure_improbable = FALSE;
+
+UPDATE ncd_patient_table tt
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN ncd_encounters ne ON ne.encounter_id = o.encounter_id
+	WHERE o.voided = 0 AND o.concept_id = @c_pih_11926) hfi ON hfi.person_id = tt.patient_id
+SET  tt.heart_failure_improbable = TRUE;
 
 UPDATE ncd_patient_table tt 
 SET  tt.heart_failure_improbable=FALSE 
