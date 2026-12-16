@@ -79,6 +79,34 @@ AND o.voided = 0
 AND (date(o.obs_datetime) >=DATE_SUB(DATE_ADD(LAST_DAY(NOW() ), INTERVAL 1 DAY), INTERVAL 13 MONTH))
 AND (date(o.obs_datetime) <=date(NOW()))
 ;
+-- non coded dxs, with their diagnosis group so they get dx_order and certainty below
+set @c_pih_diagnosis_or_problem_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
+insert into temp_diagnoses (
+patient_id,
+encounter_id,
+obs_id,
+obs_group_id,
+obs_datetime,
+date_created,
+diagnosis_entered,
+coded
+)
+select 
+o.person_id,
+o.encounter_id,
+o.obs_id,
+o.obs_group_id,
+o.obs_datetime,
+o.date_created,
+o.value_text,
+0
+from obs o 
+where concept_id = @c_pih_diagnosis_or_problem_non_coded
+AND o.voided = 0
+AND (date(o.obs_datetime) >=DATE_SUB(DATE_ADD(LAST_DAY(NOW() ), INTERVAL 1 DAY), INTERVAL 13 MONTH))
+AND (date(o.obs_datetime) <=date(NOW()))
+;
+
 create index temp_diagnoses_e on temp_diagnoses(encounter_id);
 create index temp_diagnoses_p on temp_diagnoses(patient_id);
 create index temp_diagnoses_o on temp_diagnoses(obs_id);
@@ -106,8 +134,8 @@ where obs_group_id is not null
 group by obs_group_id, concept_id;
 
  -- details for coded diagnoses
-update temp_diagnoses t set t.diagnosis_entered = concept_name(diagnosis_concept,'en');
-update temp_diagnoses t set t.diagnosis_coded_fr = concept_name(diagnosis_concept,'fr');
+update temp_diagnoses t set t.diagnosis_entered = concept_name(diagnosis_concept,'en') where coded = 1;
+update temp_diagnoses t set t.diagnosis_coded_fr = concept_name(diagnosis_concept,'fr') where coded = 1;
 
 set @c_pih_7537 = concept_from_mapping('PIH','7537');
 update temp_diagnoses t
@@ -141,7 +169,7 @@ CREATE TEMPORARY TABLE temp_dx_concept
 );
    
 insert into temp_dx_concept(diagnosis_concept)
-select distinct diagnosis_concept from temp_diagnoses;
+select distinct diagnosis_concept from temp_diagnoses where coded = 1;
 
 create index temp_dx_patient_dc on temp_dx_concept(diagnosis_concept);
 
@@ -186,31 +214,6 @@ set d.icd10_code = dc.icd10_code,
 	d.age_restricted = dc.age_restricted,
 	d.oncology = dc.oncology;
 
--- non coded dxs
-set @c_pih_diagnosis_or_problem_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
-insert into temp_diagnoses (
-patient_id,
-encounter_id,
-obs_id,
-obs_datetime,
-date_created,
-diagnosis_entered,
-coded
-)
-select 
-o.person_id,
-o.encounter_id,
-o.obs_id,
-o.obs_datetime,
-o.date_created,
-o.value_text,
-0
-from obs o 
-where concept_id = @c_pih_diagnosis_or_problem_non_coded
-AND o.voided = 0
-AND (date(o.obs_datetime) >=DATE_SUB(DATE_ADD(LAST_DAY(NOW() ), INTERVAL 1 DAY), INTERVAL 13 MONTH))
-AND (date(o.obs_datetime) <=date(NOW()))
-;
 
 -- patient level info
 DROP TEMPORARY TABLE IF EXISTS temp_dx_patient;
@@ -262,7 +265,7 @@ set t.gender = p.gender;
 update temp_dx_patient t
 inner join person p on p.person_id  = t.patient_id
 set t.birthdate = p.birthdate,
-	t.birthdate_estimated = t.birthdate_estimated;
+	t.birthdate_estimated = p.birthdate_estimated;
 
 -- each patient's address, picked once per patient (P4)
 drop temporary table if exists temp_dx_address;
@@ -271,6 +274,7 @@ insert into temp_dx_address (patient_id, person_address_id)
 select t.patient_id,
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
+	and a2.voided = 0
 	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
 from temp_dx_patient t;
 
