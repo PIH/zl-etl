@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE temp_obgyn_visit
 (
  patient_id                       INT,          
  encounter_id                     INT,          
- emr_id                           VARCHAR(25),  
+ emr_id                           VARCHAR(50),  
  mch_program_id                   INT(11),
  visit_date                       DATE,         
  encounter_location               VARCHAR(100),
@@ -114,17 +114,47 @@ CREATE TEMPORARY TABLE temp_obgyn_visit
 
 
 INSERT INTO temp_obgyn_visit(patient_id, encounter_id, visit_date, encounter_location, date_entered)
-SELECT DISTINCT e.patient_id, e.encounter_id, DATE(e.encounter_datetime), LOCATION_NAME(e.location_id), e.date_created 
+SELECT DISTINCT e.patient_id, e.encounter_id, DATE(e.encounter_datetime), l.name, e.date_created 
 FROM encounter e
+LEFT OUTER JOIN location l ON l.location_id = e.location_id
 INNER JOIN obs o ON o.encounter_id = e.encounter_id AND o.voided = 0 -- ensure that only rows with obs are included
 WHERE e.voided = 0 AND encounter_type = @obgyn_encounter;
 
 CREATE INDEX temp_obgyn_visit_patient_id ON temp_obgyn_visit (patient_id);
 CREATE INDEX temp_obgyn_visit_encounter_id ON temp_obgyn_visit (encounter_id);
 
-UPDATE temp_obgyn_visit t 
-SET 
-    examining_doctor = PROVIDER(t.encounter_id);
+-- examining_doctor: as provider() picks it, the first non-voided encounter provider (by encounter_provider_id) that has a
+-- non-voided name, named by that person's first non-voided name (lowest person_name_id); grouped once
+drop temporary table if exists temp_obgyn_visit_providers;
+create temporary table temp_obgyn_visit_providers (encounter_id int primary key, encounter_provider_id int, person_id int, person_name_id int);
+insert into temp_obgyn_visit_providers (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join (select distinct encounter_id as encounter_id from temp_obgyn_visit) t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_obgyn_visit_providers p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+
+drop temporary table if exists temp_obgyn_visit_providers_name;
+create temporary table temp_obgyn_visit_providers_name (person_id int primary key, person_name_id int);
+insert into temp_obgyn_visit_providers_name (person_id, person_name_id)
+select pn.person_id, min(pn.person_name_id)
+from person_name pn
+inner join (select distinct person_id from temp_obgyn_visit_providers) p on p.person_id = pn.person_id
+where pn.voided = 0
+group by pn.person_id;
+
+update temp_obgyn_visit x
+inner join temp_obgyn_visit_providers p on p.encounter_id = x.encounter_id
+inner join temp_obgyn_visit_providers_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set x.examining_doctor = concat(pn.given_name, ' ', pn.family_name);
 
 DELETE FROM temp_obgyn_visit 
 WHERE
@@ -158,26 +188,35 @@ DROP TEMPORARY TABLE IF EXISTS temp_obs_latest_answer;
 CREATE TEMPORARY TABLE temp_obs_latest_answer (encounter_id INT, concept_id INT, value_coded INT, obs_id INT, INDEX (encounter_id, concept_id, value_coded))
 SELECT encounter_id, concept_id, value_coded, MAX(obs_id) AS obs_id FROM temp_obs WHERE value_coded IS NOT NULL GROUP BY encounter_id, concept_id, value_coded;
 
-UPDATE temp_obgyn_visit t 
-SET mch_program_id = patient_program_id_from_encounter(patient_id, @mch_program, encounter_id);
-                      
-UPDATE temp_obgyn_visit t 
-SET 
-    previous_history = (SELECT 
-            GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')
-                    ORDER BY o.obs_id SEPARATOR ' | ')
-        FROM
-            temp_obs o
-        WHERE
-           --  o.voided = 0
-                t.encounter_id = o.encounter_id
-                AND o.value_coded <> 1
-                AND obs_group_id IN (SELECT 
-                    obs_id
-                FROM
-                    obs
-                WHERE
-                    concept_id = CONCEPT_FROM_MAPPING('CIEL', '1633')));
+-- the MCH enrollment active on the encounter date, as patient_program_id_from_encounter() picks it:
+-- candidate enrollments once, then the latest enrolled per encounter
+DROP TEMPORARY TABLE IF EXISTS temp_obgyn_visit_programs;
+CREATE TEMPORARY TABLE temp_obgyn_visit_programs
+SELECT DISTINCT t.encounter_id, pp.patient_program_id, pp.date_enrolled
+FROM temp_obgyn_visit t
+INNER JOIN encounter e ON e.encounter_id = t.encounter_id
+INNER JOIN patient_program pp ON pp.patient_id = t.patient_id
+    AND pp.program_id = @mch_program
+    AND date(pp.date_enrolled) <= date(e.encounter_datetime)
+    AND (date(pp.date_completed) >= date(e.encounter_datetime) or pp.date_completed is null);
+CREATE INDEX temp_obgyn_visit_programs_ei ON temp_obgyn_visit_programs(encounter_id, date_enrolled, patient_program_id);
+
+UPDATE temp_obgyn_visit t
+SET mch_program_id =
+    (SELECT p.patient_program_id FROM temp_obgyn_visit_programs p
+     WHERE p.encounter_id = t.encounter_id
+     ORDER BY p.date_enrolled DESC, p.patient_program_id DESC LIMIT 1);
+
+-- previous history: answers in CIEL 1633 groups, one grouped pass
+set @c_ciel_1633 = concept_from_mapping('CIEL','1633');
+UPDATE temp_obgyn_visit t
+INNER JOIN
+    (SELECT o.encounter_id, GROUP_CONCAT(CONCEPT_NAME(o.value_coded, 'en') ORDER BY o.obs_id SEPARATOR ' | ') AS ret
+     FROM temp_obs o
+     INNER JOIN obs g ON g.obs_id = o.obs_group_id AND g.concept_id = @c_ciel_1633
+     WHERE o.value_coded <> 1
+     GROUP BY o.encounter_id) h ON h.encounter_id = t.encounter_id
+SET t.previous_history = h.ret;
 
 set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
 UPDATE temp_obgyn_visit t JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_type_of_hum_visit JOIN temp_obs o ON o.obs_id = l.obs_id
@@ -187,8 +226,41 @@ set @c_pih_reason_for_visit = concept_from_mapping('PIH','REASON FOR VISIT');
 UPDATE temp_obgyn_visit t JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_reason_for_visit JOIN temp_obs o ON o.obs_id = l.obs_id
 SET consultation_type_fp = CONCEPT_NAME(value_coded, 'en');
 
-UPDATE temp_obgyn_visit t 
-SET user_entered = ENCOUNTER_CREATOR(t.encounter_id);
+-- user_entered: the encounter creator's name, as encounter_creator() / person_name_of_user() pick it
+-- (preferred, then latest entered), once per user
+DROP TEMPORARY TABLE IF EXISTS temp_obgyn_visit_creators;
+CREATE TEMPORARY TABLE temp_obgyn_visit_creators (user_id INT PRIMARY KEY, user_name TEXT);
+INSERT INTO temp_obgyn_visit_creators (user_id)
+SELECT DISTINCT e.creator FROM temp_obgyn_visit t INNER JOIN encounter e ON e.encounter_id = t.encounter_id;
+
+-- names of these users
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_obgyn_visit_users;
+create temporary table temp_obgyn_visit_users
+select u.user_id as pick_key, b.person_name_id as pick_id, b.preferred, b.date_created
+from person_name b
+inner join users u on u.person_id = b.person_id
+inner join (select distinct user_id as pick_key from temp_obgyn_visit_creators) t on t.pick_key = u.user_id
+where b.voided = 0;
+create index temp_obgyn_visit_users_k on temp_obgyn_visit_users(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_obgyn_visit_users_pick;
+create temporary table temp_obgyn_visit_users_pick (pick_key int primary key, pick_id int);
+insert into temp_obgyn_visit_users_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_obgyn_visit_users c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct user_id as pick_key from temp_obgyn_visit_creators where user_id is not null) t;
+
+update temp_obgyn_visit_creators x
+inner join temp_obgyn_visit_users_pick p on p.pick_key = x.user_id
+inner join person_name b on b.person_name_id = p.pick_id
+set x.user_name = concat(b.given_name, ' ', b.family_name);
+
+UPDATE temp_obgyn_visit t
+INNER JOIN encounter e ON e.encounter_id = t.encounter_id
+INNER JOIN temp_obgyn_visit_creators u ON u.user_id = e.creator
+SET t.user_entered = u.user_name;
 
 # pregnancy
 DROP TEMPORARY TABLE IF EXISTS temp_obgyn_pregnacy;
@@ -666,19 +738,15 @@ UPDATE temp_obgyn_visit te
 SET 
     cervical_cancer_screening_result = 1;
 
-UPDATE temp_obgyn_visit t 
-SET 
-    risk_factors = (SELECT 
-            GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en')
-                    ORDER BY o.obs_id SEPARATOR ' | ')
-        FROM
-            temp_obs o
-        WHERE
-            o.voided = 0
-                AND t.encounter_id = o.encounter_id
-                AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '160079'));
-
 set @c_ciel_160079 = concept_from_mapping('CIEL','160079');
+UPDATE temp_obgyn_visit t
+INNER JOIN
+    (SELECT o.encounter_id, GROUP_CONCAT(CONCEPT_NAME(o.value_coded, 'en') ORDER BY o.obs_id SEPARATOR ' | ') AS ret
+     FROM temp_obs o
+     WHERE o.voided = 0 AND o.concept_id = @c_ciel_160079
+     GROUP BY o.encounter_id) r ON r.encounter_id = t.encounter_id
+SET t.risk_factors = r.ret;
+
 set @c_pih_other = concept_from_mapping('PIH','OTHER');
 UPDATE temp_obgyn_visit te
         JOIN
@@ -700,9 +768,11 @@ UPDATE temp_obgyn_visit te
 SET 
     visit_type = CONCEPT_NAME(value_coded, 'en');
 
-UPDATE temp_obgyn_visit te 
-SET 
-    age_at_visit = AGE_AT_ENC(te.patient_id, te.encounter_id);
+-- age at the encounter, as age_at_enc() computes it
+UPDATE temp_obgyn_visit te
+INNER JOIN encounter e ON e.encounter_id = te.encounter_id
+INNER JOIN person p ON p.person_id = e.patient_id AND p.person_id = te.patient_id
+SET te.age_at_visit = TIMESTAMPDIFF(YEAR, p.birthdate, e.encounter_datetime);
 /*
 ### indexes
 -- index ascending
@@ -810,17 +880,19 @@ INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.post_test_counseling_date = o.value_datetime
 ;
 
-UPDATE temp_obgyn_visit te 
-SET 
-    medication_order = (SELECT 
-            (GROUP_CONCAT(CONCEPT_NAME(concept_id, 'en')
-                    ORDER BY o.order_id SEPARATOR ' | '))
-        FROM
-            orders o
-        WHERE
-            te.encounter_id = o.encounter_id
-                AND te.patient_id = o.patient_id
-                AND o.voided = 0);
+-- orders of these encounters, one grouped pass
+DROP TEMPORARY TABLE IF EXISTS temp_obgyn_visit_orders;
+CREATE TEMPORARY TABLE temp_obgyn_visit_orders (encounter_id INT, patient_id INT, ret TEXT, INDEX (encounter_id, patient_id));
+INSERT INTO temp_obgyn_visit_orders (encounter_id, patient_id, ret)
+SELECT o.encounter_id, o.patient_id, GROUP_CONCAT(CONCEPT_NAME(o.concept_id, 'en') ORDER BY o.order_id SEPARATOR ' | ')
+FROM orders o
+INNER JOIN (SELECT DISTINCT encounter_id FROM temp_obgyn_visit) t ON t.encounter_id = o.encounter_id
+WHERE o.voided = 0
+GROUP BY o.encounter_id, o.patient_id;
+
+UPDATE temp_obgyn_visit te
+INNER JOIN temp_obgyn_visit_orders m ON m.encounter_id = te.encounter_id AND m.patient_id = te.patient_id
+SET te.medication_order = m.ret;
 
 -- all mch diagnosis
 DROP TEMPORARY TABLE IF EXISTS temp_diagnosis_obs_id;
@@ -901,6 +973,7 @@ encounter_id, GROUP_CONCAT(t.primary_diagnosis ORDER BY t.obs_id SEPARATOR ' | '
                     FROM
                         temp_primary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
+CREATE INDEX temp_primary_diagnosis_ei ON temp_primary_diagnosis (encounter_id);
 
 UPDATE temp_obgyn_visit t JOIN temp_primary_diagnosis tp ON tp.encounter_id = t.encounter_id
 SET t.primary_diagnosis = tp.primary_diagnosis;
@@ -963,6 +1036,7 @@ encounter_id, GROUP_CONCAT(t.secondary_diagnosis ORDER BY t.obs_id SEPARATOR ' |
                     FROM
                         temp_secondary_diagnosis_stage_names t
                     GROUP BY t.encounter_id;
+CREATE INDEX temp_secondary_diagnosis_ei ON temp_secondary_diagnosis (encounter_id);
 
 UPDATE temp_obgyn_visit t JOIN temp_secondary_diagnosis tp ON tp.encounter_id = t.encounter_id
 SET t.secondary_diagnosis = tp.secondary_diagnosis;
@@ -1023,7 +1097,7 @@ SET t.family_planning_group = o.obs_id;
 DROP TEMPORARY TABLE IF EXISTS temp_fp_method_latest;
 CREATE TEMPORARY TABLE temp_fp_method_latest (encounter_id INT, obs_group_id INT, obs_id INT, INDEX (obs_group_id))
 SELECT encounter_id, obs_group_id, MAX(obs_id) AS obs_id FROM temp_obs
-WHERE concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING') AND obs_group_id IS NOT NULL
+WHERE concept_id = @c_pih_method_of_family_planning AND obs_group_id IS NOT NULL
 GROUP BY encounter_id, obs_group_id;
 
 UPDATE temp_obgyn_visit te
@@ -1091,36 +1165,61 @@ SET t.implant_date = o.value_datetime;
 
 ## Suspected STD
 # Chlamydia
-UPDATE temp_obgyn_visit t SET chlamydia = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '120733'));
+-- suspected STIs: the answer among this encounter's obs (temp_obs_latest_answer), concepts in variables
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_120733 = concept_from_mapping('CIEL','120733');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_120733
+SET t.chlamydia = 1;
 
 # Gonorrhea
-UPDATE temp_obgyn_visit t SET gonorrhea = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117767'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_117767 = concept_from_mapping('CIEL','117767');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_117767
+SET t.gonorrhea = 1;
 
 # Genital herpes
-UPDATE temp_obgyn_visit t SET genital_herpes = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117829'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_117829 = concept_from_mapping('CIEL','117829');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_117829
+SET t.genital_herpes = 1;
 
 # Hepatitis B
-UPDATE temp_obgyn_visit t SET hep_b = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '111759'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_111759 = concept_from_mapping('CIEL','111759');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_111759
+SET t.hep_b = 1;
 
 # Human papillomavirus
-UPDATE temp_obgyn_visit t SET hpv = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '1213'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_1213 = concept_from_mapping('CIEL','1213');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_1213
+SET t.hpv = 1;
 
 # Trichomoniasis
-UPDATE temp_obgyn_visit t SET trichomoniasis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117146'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_117146 = concept_from_mapping('CIEL','117146');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_117146
+SET t.trichomoniasis = 1;
 
 # Bacterial vaginosis
-UPDATE temp_obgyn_visit t SET bacterial_vaginosis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '148002'));
+set @c_pih_14365 = concept_from_mapping('PIH','14365');
+set @c_ciel_148002 = concept_from_mapping('CIEL','148002');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_14365 AND l.value_coded = @c_ciel_148002
+SET t.bacterial_vaginosis = 1;
 
 # STI treatment
-UPDATE temp_obgyn_visit t SET sti_treatment = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '160742') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '167125'));
+set @c_ciel_160742 = concept_from_mapping('CIEL','160742');
+set @c_ciel_167125 = concept_from_mapping('CIEL','167125');
+UPDATE temp_obgyn_visit t
+INNER JOIN temp_obs_latest_answer l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_ciel_160742 AND l.value_coded = @c_ciel_167125
+SET t.sti_treatment = 1;
 
 # Syphilis treatment status
 set @completed = concept_from_mapping('PIH','1267');
@@ -1147,6 +1246,30 @@ INNER JOIN (select encounter_id, group_concat(concept_name(value_coded, @locale)
 group by encounter_id) o on o.encounter_id = t.encounter_id
 set t.other_sti = o.stis;		
 
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_obgyn_visit_emrids;
+create temporary table temp_obgyn_visit_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_obgyn_visit) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_obgyn_visit_emrids_k on temp_obgyn_visit_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_obgyn_visit_emrids_pick;
+create temporary table temp_obgyn_visit_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_obgyn_visit_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_obgyn_visit_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_obgyn_visit where patient_id is not null) t;
+
+update temp_obgyn_visit x
+inner join temp_obgyn_visit_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.emr_id = b.identifier;
+
 -- Sets visit_id from the encounter.
 update temp_obgyn_visit t
 inner join encounter e on e.encounter_id = t.encounter_id
@@ -1169,7 +1292,7 @@ set t.visit_location = l.location_name,
 
 # final query
 SELECT
-    ZLEMR(patient_id),
+    emr_id,
     CONCAT(@partition,'-',encounter_id),
     concat(@partition, '-', mch_program_id),
     visit_date,
