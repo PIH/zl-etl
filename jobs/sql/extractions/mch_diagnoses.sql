@@ -94,6 +94,7 @@ inner join encounter e on e.encounter_id = o.encounter_id and e.voided = 0 and e
 left outer join encounter_type et on et.encounter_type_id = e.encounter_type and et.retired = 0
 where 
 o.concept_id IN (@diagnosis, @diagnosis_non_coded)
+and o.voided = 0
 order by o.obs_id;
 
 create index temp_mch_diagnoses_ei on temp_mch_diagnoses(encounter_id);
