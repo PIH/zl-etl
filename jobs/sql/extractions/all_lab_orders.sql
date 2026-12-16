@@ -85,6 +85,7 @@ SELECT
 FROM
     orders o
 WHERE o.order_type_id =@testOrder
+      AND o.voided = 0
       AND order_action = 'NEW'
       AND (@startDateTime IS NULL OR o.date_activated >= @startDateTime)
       AND (@endDateExcl   IS NULL OR o.date_activated <  @endDateExcl);
