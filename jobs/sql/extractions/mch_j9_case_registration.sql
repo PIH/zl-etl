@@ -40,18 +40,33 @@ create temporary table temp_J9_patients
     j9_enrollment_date date
 );
 
-insert into temp_J9_patients (patient_id, patient_program_id, j9_enrollment_date)
-select pp.patient_id, pp.patient_program_id , date(pp.date_enrolled)  from patient_program pp
-where pp.patient_program_id =
-         	(select pp2.patient_program_id from patient_program pp2
-         	where pp2.patient_id = pp.patient_id 
-         	and pp2.program_id = @matHealthProgram 
-         	and pp2.voided = 0  
-         	and pp2.date_completed is null
-         	and (@minEnrollmentDate is null or pp2.date_enrolled >= @minEnrollmentDate)
-         	order by pp2.date_enrolled desc, pp2.patient_program_id desc limit 1);
+-- open MCH enrollments, read once; then the latest per patient picked from that indexed copy
+drop temporary table if exists temp_j9_enrollments;
+create temporary table temp_j9_enrollments
+select pp.patient_id, pp.patient_program_id, pp.date_enrolled
+from patient_program pp
+where pp.program_id = @matHealthProgram
+and pp.voided = 0
+and pp.date_completed is null
+and (@minEnrollmentDate is null or pp.date_enrolled >= @minEnrollmentDate);
+
+create index temp_j9_enrollments_pi on temp_j9_enrollments(patient_id, date_enrolled, patient_program_id);
+create index temp_j9_enrollments_ppi on temp_j9_enrollments(patient_program_id);
+
+insert into temp_J9_patients (patient_id)
+select distinct patient_id from temp_j9_enrollments;
 
 create index temp_J9_patients_pi on temp_J9_patients(patient_id);
+
+update temp_J9_patients t
+set t.patient_program_id =
+         	(select pp2.patient_program_id from temp_j9_enrollments pp2
+         	where pp2.patient_id = t.patient_id
+         	order by pp2.date_enrolled desc, pp2.patient_program_id desc limit 1);
+
+update temp_J9_patients t
+inner join temp_j9_enrollments pp on pp.patient_program_id = t.patient_program_id
+set t.j9_enrollment_date = date(pp.date_enrolled);
 
 -- delete patients who are dead
 delete t from temp_J9_patients t
@@ -188,8 +203,8 @@ set t.actual_delivery_date = date(o.value_datetime);
 -- (latest entered relationship, if there is more than one)
 update temp_J9_patients t
     left outer join (select r.person_b, max(r.relationship_id) as relationship_id from relationship r
+        inner join person pa on pa.person_id = r.person_a and pa.voided = 0 and pa.gender = 'F'
         where r.voided = 0 and r.relationship = @aParentToB
-        and gender(r.person_a) = 'F'
         group by r.person_b) lm on lm.person_b = t.patient_id
         and  TIMESTAMPDIFF(YEAR,t.birthdate, now()) < 1
     left outer join relationship rm on rm.relationship_id = lm.relationship_id
