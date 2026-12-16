@@ -118,37 +118,75 @@ update temp_vl_specimen x set ldl_value =
           where o.encounter_id = x.encounter_id and o.concept_id = @lowLimit
           order by o.date_created desc, o.obs_id desc limit 1);
 
--- user names (once per user)
+-- user names: person_name_of_user() inlined; names of users copied once, picked per user
+drop temporary table if exists temp_vl_user_names;
+create temporary table temp_vl_user_names
+(user_id        int(11),
+ preferred      tinyint,
+ date_created   datetime,
+ person_name_id int(11),
+ user_name      text,
+ index temp_vl_user_names_u (user_id, preferred, date_created, person_name_id));
+insert into temp_vl_user_names (user_id, preferred, date_created, person_name_id, user_name)
+select u.user_id, pn.preferred, pn.date_created, pn.person_name_id, concat(pn.given_name, ' ', pn.family_name)
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0;
+
 drop temporary table if exists temp_vl_users;
 create temporary table temp_vl_users
 (user_id   int(11) primary key,
  user_name text);
 insert into temp_vl_users
-select user_id, person_name_of_user(user_id) from users;
+select u.user_id,
+       (select n.user_name from temp_vl_user_names n
+         where n.user_id = u.user_id
+         order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1)
+from users u;
 
--- location names (once per location, same location_name() function)
+-- location names (location_name() inlined)
 drop temporary table if exists temp_vl_locations;
 create temporary table temp_vl_locations
 (location_id   int(11) primary key,
  location_name text);
 insert into temp_vl_locations
-select location_id, location_name(location_id) from location;
+select location_id, name from location;
 
--- EMR ids (once per patient; patient_identifier() inlined)
+-- EMR ids: patient_identifier() inlined; ZL EMR IDs of the patients copied once, picked per patient
+drop temporary table if exists temp_vl_patients;
+create temporary table temp_vl_patients
+(patient_id int(11) primary key);
+insert into temp_vl_patients
+select patient_id from orders where concept_id = @VL_panel and voided = 0
+union
+select person_id from obs where voided = 0 and concept_id = @vl_construct;
+
+drop temporary table if exists temp_vl_identifiers;
+create temporary table temp_vl_identifiers
+(patient_id            int(11),
+ preferred             tinyint,
+ date_created          datetime,
+ patient_identifier_id int(11),
+ identifier            varchar(50),
+ index temp_vl_identifiers_p (patient_id, preferred, date_created, patient_identifier_id));
+insert into temp_vl_identifiers (patient_id, preferred, date_created, patient_identifier_id, identifier)
+select i.patient_id, i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+from patient_identifier i
+inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
+inner join temp_vl_patients x on x.patient_id = i.patient_id
+where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
+  and i.voided = 0;
+
 drop temporary table if exists temp_emrids;
 create temporary table temp_emrids
 (patient_id int(11) primary key,
  emr_id     varchar(50));
 insert into temp_emrids
 select x.patient_id,
-       (select i.identifier from patient_identifier i
-         inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
-         where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
-           and i.voided = 0 and i.patient_id = x.patient_id
+       (select i.identifier from temp_vl_identifiers i
+         where i.patient_id = x.patient_id
          order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
-from (select patient_id from orders where concept_id = @VL_panel and voided = 0
-      union
-      select person_id from obs where voided = 0 and concept_id = @vl_construct) x;
+from temp_vl_patients x;
 
 -- ---------------------------------------------------------------
 -- 2. Main table (same column types), each source inserted fully populated.
