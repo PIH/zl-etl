@@ -359,7 +359,7 @@ set @treatmentStartDate = concept_from_mapping('PIH', '11131');
 -- the latest entered start date in the group (P10)
 update temp_hiv_inh i 
 inner join (select encounter_id, obs_group_id, max(obs_id) obs_id from obs
-where concept_id in (
+where voided = 0 and concept_id in (
 	@drugStartDate,
 	@treatmentStartDate)
 group by encounter_id, obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
@@ -374,7 +374,7 @@ and concept_id = @inhLine order by o.obs_id desc limit 1);
 set @drugStopDate = concept_from_mapping('PIH', 'HISTORICAL DRUG STOP DATE');
 set @treatmentStopDate = concept_from_mapping('PIH', '12748');
 -- the latest entered stop date in the group (P10)
-update temp_hiv_inh i join (select encounter_id, obs_group_id, max(obs_id) obs_id from obs where concept_id in (
+update temp_hiv_inh i join (select encounter_id, obs_group_id, max(obs_id) obs_id from obs where voided = 0 and concept_id in (
 @drugStopDate,
 @treatmentStopDate)
 group by encounter_id, obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
@@ -394,75 +394,67 @@ set t.inh_line = i.inh_line,
     t.inh_end_date = i.inh_end_date;
 
  -- HIV RISKS
+-- read from temp_obs (all obs of the encounters), which the columns after this section also need
 set @hiv_risks = concept_from_mapping('PIH','11046');   
-drop temporary table if exists temp_obs;
-create temporary table temp_obs 
-select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.date_created  
-from obs o
-inner join temp_hiv_pmtct_visit t on t.encounter_id = o.encounter_id
-where o.voided = 0
-and o.concept_id = @hiv_risks;
-
-create index temp_obs_ci1 on temp_obs(encounter_id,concept_id,value_coded);
 
 set @sexuallyActiveWithMen = concept_from_mapping('PIH','10870');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @sexuallyActiveWithMen
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @sexuallyActiveWithMen
 set t.sexually_active_with_men = if(o.obs_id is null, null,1);
 
 set @sexually_active_with_women = concept_from_mapping('PIH','10872');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @sexually_active_with_women
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @sexually_active_with_women
 set t.sexually_active_with_women = if(o.obs_id is null, null,1);
 
 set @intravenous_drug_use = concept_from_mapping('PIH','105');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @intravenous_drug_use
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @intravenous_drug_use
 set t.intravenous_drug_use = if(o.obs_id is null, null,1);
 
 set @blood_transfusion = concept_from_mapping('PIH','1063');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @blood_transfusion
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @blood_transfusion
 set t.blood_transfusion = if(o.obs_id is null, null,1);
 
 set @maternal_to_fetal_transmission = concept_from_mapping('PIH','11042');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @maternal_to_fetal_transmission
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @maternal_to_fetal_transmission
 set t.maternal_to_fetal_transmission = if(o.obs_id is null, null,1);
 
 set @accidental_exposure_to_blood = concept_from_mapping('PIH','11044');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @accidental_exposure_to_blood
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @accidental_exposure_to_blood
 set t.accidental_exposure_to_blood = if(o.obs_id is null, null,1);
 
 set @sex_with_infected = concept_from_mapping('PIH','11060');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @sex_with_infected
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @sex_with_infected
 set t.sex_with_infected = if(o.obs_id is null, null,1);
 
 set @sex_with_drug_user = concept_from_mapping('PIH','11534');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @sex_with_drug_user
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @sex_with_drug_user
 set t.sex_with_drug_user = if(o.obs_id is null, null,1);
 
 set @heterosexual_sex_bisexual = concept_from_mapping('PIH','13001');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @heterosexual_sex_bisexual
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @heterosexual_sex_bisexual
 set t.heterosexual_sex_bisexual = if(o.obs_id is null, null,1);
 
 set @heterosexual_sex_blood_transfusion = concept_from_mapping('PIH','13000');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @heterosexual_sex_blood_transfusion
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @heterosexual_sex_blood_transfusion
 set t.heterosexual_sex_blood_transfusion = if(o.obs_id is null, null,1);
 
 set @other_mode_of_transmission = concept_from_mapping('PIH','5622');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @other_mode_of_transmission
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @other_mode_of_transmission
 set t.other_mode_of_transmission = if(o.obs_id is null, null,1);
 
 set @other_risk_factor = concept_from_mapping('PIH','11406');
 update temp_hiv_pmtct_visit t
-inner join temp_obs o on o.encounter_id = t.encounter_id and o.value_coded = @other_risk_factor
+inner join temp_obs o on o.encounter_id = t.encounter_id and o.concept_id = @hiv_risks and o.value_coded = @other_risk_factor
 set t.other_risk_factor = if(o.obs_id is null, null,1);
 
 -- other risk factors
@@ -473,29 +465,6 @@ set @multiple_partners = concept_from_mapping('PIH','5567');
 set @without_condom = concept_from_mapping('PIH','11048');
 set @anal_sex = concept_from_mapping('PIH','11051');
 set @with_sex_worker = concept_from_mapping('PIH','11045');
-
-drop temporary table if exists temp_obs;
-create temporary table temp_obs 
-select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.date_created, o.value_text,o.value_datetime, o.comments, o.obs_datetime  
-from obs o
-inner join temp_hiv_pmtct_visit t on t.encounter_id = o.encounter_id
-where o.voided = 0
-and o.concept_id IN 
-	(@history_of_syphilis,
-	@history_of_other_sti,
-	@victim_of_gbv,
-	@multiple_partners,
-	@without_condom,
-	@anal_sex,
-	@with_sex_worker);
-
-create index temp_obs_ci on temp_obs(concept_id); 
-
--- the latest entered obs (highest obs_id) of each concept per encounter (P10)
-drop temporary table if exists temp_obs_latest;
-create temporary table temp_obs_latest
-select encounter_id, concept_id, max(obs_id) obs_id from temp_obs group by encounter_id, concept_id;
-create index temp_obs_latest_i on temp_obs_latest(encounter_id, concept_id);
 
 update temp_hiv_pmtct_visit t
 inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @history_of_syphilis
@@ -594,15 +563,19 @@ GROUP BY encounter_id) l ON l.encounter_id = t.encounter_id
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET t.obs_date = o.obs_datetime;
 
-UPDATE temp_pmtct_tb_visits t SET tb_screening_date = IF(cough_result_concept = @present, t.obs_date,
-  IF(fever_result_concept = @present, t.obs_date,
-    IF(weight_loss_result_concept = @present, t.obs_date,
-      IF(tb_contact_result_concept = @present, t.obs_date,
-        IF(lymph_pain_result_concept = @present, t.obs_date,
-          IF(bloody_cough_result_concept = @present, t.obs_date,
-            IF(dyspnea_result_concept = @present, t.obs_date,
-              IF(chest_pain_result_concept = @present, t.obs_date,
-                NULL)))))))); 
+-- screened when any of the symptoms is recorded as present
+UPDATE temp_pmtct_tb_visits t SET tb_screening_date = t.obs_date
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @present AND o.value_coded IN
+(
+@fever_result_concept_id,
+@weight_loss_result_concept_id,
+@cough_result_concept_id,
+@tb_contact_result_concept_id,
+@lymph_pain_result_concept_id,
+@bloody_cough_result_concept_id,
+@dyspnea_result_concept_id,
+@chest_pain_result_concept_id
+));
 
 UPDATE temp_hiv_pmtct_visit t SET tb_screening_date = (SELECT tb_screening_date FROM temp_pmtct_tb_visits tp WHERE tp.encounter_id = t.encounter_id); 
 
