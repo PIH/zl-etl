@@ -66,21 +66,21 @@ patient_id IN (
                       AND a.value = 'true' AND t.name = 'Test Patient'
                );
 
--- emr id once per patient, not per state row
-DROP TEMPORARY TABLE IF EXISTS temp_mch_status_emrids;
-CREATE TEMPORARY TABLE temp_mch_status_emrids
-(
-    patient_id  INT(11) PRIMARY KEY,
-    emr_id      VARCHAR(50)
-);
-INSERT INTO temp_mch_status_emrids (patient_id)
-SELECT DISTINCT patient_id FROM temp_mch_status;
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_mch_status_emrids;
+create temporary table temp_mch_status_emrids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_status_emrids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_status) t;
 
-UPDATE temp_mch_status_emrids SET emr_id = zlemr(patient_id);
-
-UPDATE temp_mch_status t
-INNER JOIN temp_mch_status_emrids e ON e.patient_id = t.patient_id
-SET t.emr_id = e.emr_id;
+update temp_mch_status x
+inner join temp_mch_status_emrids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.emr_id = i.identifier;
 
 UPDATE temp_mch_status t
 INNER JOIN location l ON l.location_id = t.location_id
