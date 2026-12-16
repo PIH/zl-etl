@@ -50,14 +50,52 @@ ORDER BY encounter_datetime desc;
 create index temp_hiv_encs_ei on temp_hiv_encs(encounter_id);
 
 
-UPDATE temp_hiv_encs
-set user_entered = person_name_of_user(creator);
-
-UPDATE temp_hiv_encs
-SET provider = provider(encounter_id);
+-- user entered: once per user
+DROP TEMPORARY TABLE IF EXISTS temp_users;
+CREATE TEMPORARY TABLE temp_users (creator int primary key, creator_name varchar(255));
+INSERT INTO temp_users (creator)
+SELECT DISTINCT creator FROM temp_hiv_encs;
+UPDATE temp_users SET creator_name = person_name_of_user(creator);
 
 UPDATE temp_hiv_encs t
-SET emr_id = patient_identifier(patient_id, 'a541af1e-105c-40bf-b345-ba1fd6a59b85');
+INNER JOIN temp_users u ON u.creator = t.creator
+SET t.user_entered = u.creator_name;
+
+-- provider: the encounter's first provider (lowest encounter_provider_id) that has a name, as provider() does
+DROP TEMPORARY TABLE IF EXISTS temp_enc_provider;
+CREATE TEMPORARY TABLE temp_enc_provider (encounter_id int primary key, encounter_provider_id int, person_id int, person_name_id int);
+INSERT INTO temp_enc_provider (encounter_id, encounter_provider_id)
+SELECT ep.encounter_id, min(ep.encounter_provider_id)
+FROM encounter_provider ep
+INNER JOIN temp_hiv_encs t ON t.encounter_id = ep.encounter_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+WHERE ep.voided = 0
+AND EXISTS (SELECT 1 FROM person_name pn WHERE pn.person_id = pv.person_id AND pn.voided = 0)
+GROUP BY ep.encounter_id;
+
+UPDATE temp_enc_provider p
+INNER JOIN encounter_provider ep ON ep.encounter_provider_id = p.encounter_provider_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+SET p.person_id = pv.person_id;
+
+UPDATE temp_enc_provider p
+SET p.person_name_id = (SELECT min(pn.person_name_id) FROM person_name pn WHERE pn.person_id = p.person_id AND pn.voided = 0);
+
+UPDATE temp_hiv_encs t
+INNER JOIN temp_enc_provider p ON p.encounter_id = t.encounter_id
+INNER JOIN person_name pn ON pn.person_name_id = p.person_name_id
+SET t.provider = CONCAT(pn.given_name, ' ', pn.family_name);
+
+-- emr id: once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_emrids;
+CREATE TEMPORARY TABLE temp_emrids (patient_id int primary key, emr_id varchar(50));
+INSERT INTO temp_emrids (patient_id)
+SELECT DISTINCT patient_id FROM temp_hiv_encs;
+UPDATE temp_emrids SET emr_id = patient_identifier(patient_id, 'a541af1e-105c-40bf-b345-ba1fd6a59b85');
+
+UPDATE temp_hiv_encs t
+INNER JOIN temp_emrids e ON e.patient_id = t.patient_id
+SET t.emr_id = e.emr_id;
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
@@ -67,61 +105,93 @@ from obs o
 inner join temp_hiv_encs t on t.encounter_id = o.encounter_id
 where o.voided = 0;
 
+create index temp_obs_ei on temp_obs(encounter_id, concept_id);
+create index temp_obs_pi on temp_obs(person_id, concept_id);
+
+set @c_pih_20105 = concept_from_mapping('PIH','20105');
+set @c_pih_13161 = concept_from_mapping('PIH','13161');
+set @c_pih_11547 = concept_from_mapping('PIH','11547');
+set @c_pih_12416 = concept_from_mapping('PIH','12416');
+set @c_pih_5622 = concept_from_mapping('PIH','5622');
+set @c_pih_20103 = concept_from_mapping('PIH','20103');
+set @c_pih_13181 = concept_from_mapping('PIH','13181');
+set @c_pih_2442 = concept_from_mapping('PIH','2442');
+set @c_pih_1847 = concept_from_mapping('PIH','1847');
+set @c_pih_1398 = concept_from_mapping('PIH','1398');
+set @c_pih_13218 = concept_from_mapping('PIH','13218');
+set @c_pih_2863 = concept_from_mapping('PIH','2863');
+set @c_pih_2923 = concept_from_mapping('PIH','2923');
+set @c_pih_20089 = concept_from_mapping('PIH','20089');
+set @c_pih_20101 = concept_from_mapping('PIH','20101');
+set @c_pih_20102 = concept_from_mapping('PIH','20102');
+set @c_pih_14627 = concept_from_mapping('PIH','14627');
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
+
 -- Follow Up ----- 
 
 UPDATE temp_hiv_encs
-SET return_to_care_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '13161', null);
+SET return_to_care_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_13161, null);
 
 UPDATE temp_hiv_encs
-SET undetected_vl_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '11547', null);
+SET undetected_vl_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_11547, null);
 
 UPDATE temp_hiv_encs
-SET inadherence_to_treatment_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '12416', null);
+SET inadherence_to_treatment_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_12416, null);
 
 UPDATE temp_hiv_encs
-SET other_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '5622', null);
+SET other_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_5622, null);
 
 UPDATE temp_hiv_encs
-SET other_follow_up_text=obs_comments_from_temp(encounter_id, 'PIH', '20105', 'PIH', '5622');
+SET other_follow_up_text=obs_comments_from_temp_using_concept_id(encounter_id, @c_pih_20105, @c_pih_5622);
 
 
 -- Monitoring ----- 
 
 UPDATE temp_hiv_encs
-SET home_visit_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '13181',null);
+SET home_visit_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_13181, null);
 
 UPDATE temp_hiv_encs
-SET support_group_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2442',null);
+SET support_group_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2442, null);
 
 UPDATE temp_hiv_encs
-SET food_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '1847',null);
+SET food_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_1847, null);
 
 UPDATE temp_hiv_encs
-SET financial_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '1398',null);
+SET financial_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_1398, null);
 
 UPDATE temp_hiv_encs
-SET income_generator_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '13218',null);
+SET income_generator_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_13218, null);
 
 UPDATE temp_hiv_encs
-SET school_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2863',null);
+SET school_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2863, null);
 
 UPDATE temp_hiv_encs
-SET other_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2923',null);
+SET other_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2923, null);
 
 UPDATE temp_hiv_encs
-SET other_monitoring_text=obs_value_text_from_temp(encounter_id, 'PIH', '2923');
+SET other_monitoring_text=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_2923);
 
 UPDATE temp_hiv_encs
-SET reasons_evaluation=obs_value_text_from_temp(encounter_id, 'PIH', '20089');
+SET reasons_evaluation=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_20089);
 
 UPDATE temp_hiv_encs
-SET consequences_inadherence=obs_value_text_from_temp(encounter_id, 'PIH', '20101');
+SET consequences_inadherence=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_20101);
 
-UPDATE temp_hiv_encs
-SET willing_reenroll = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '20102',0));
+-- the latest entered obs of the question, yes = 1, no = 0 (value_coded_as_boolean(obs_id_from_temp(...)) inlined)
+UPDATE temp_hiv_encs t
+SET willing_reenroll =
+    (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END
+     FROM temp_obs o
+     WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20102
+     ORDER BY o.date_created desc, o.obs_id desc LIMIT 1);
 
-UPDATE temp_hiv_encs
-SET action_reinforce_adherence = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '14627',0));
+UPDATE temp_hiv_encs t
+SET action_reinforce_adherence =
+    (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END
+     FROM temp_obs o
+     WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_14627
+     ORDER BY o.date_created desc, o.obs_id desc LIMIT 1);
 
 create index temp_hiv_encs_li on temp_hiv_encs(location_id);
 -- Sets encounter_location from the encounter's location.
