@@ -459,7 +459,7 @@ UPDATE temp_mh_encounters
 SET affect =
   CASE
     WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_14155, @locale) = @normal THEN 1
-    WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_13089,  @locale) = @abnormal THEN 0
+    WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_14155, @locale) = @abnormal THEN 0
   END;
 
 UPDATE temp_mh_encounters
