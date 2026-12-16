@@ -48,9 +48,10 @@ copd bit
 
 DROP TEMPORARY TABLE IF EXISTS patient_list;
 CREATE TEMPORARY TABLE patient_list AS
-SELECT DISTINCT  p.patient_id, pi2.identifier emr_id
-FROM patient p INNER JOIN patient_identifier pi2 ON p.patient_id =pi2.patient_id
-GROUP BY p.patient_id ;
+SELECT p.patient_id, zlemr(p.patient_id) emr_id
+FROM patient p
+WHERE p.voided = 0
+AND EXISTS (SELECT 1 FROM encounter e WHERE e.patient_id = p.patient_id AND e.encounter_type = @encounter_type_id AND e.voided = 0);
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters;
 CREATE TEMPORARY TABLE  patient_echo_encounters AS 
