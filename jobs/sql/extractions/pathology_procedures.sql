@@ -30,6 +30,8 @@ and o.voided = 0
 AND ((date(o.date_activated) >= @startDate) or  @startDate is null)
 AND ((date(o.date_activated) <= @endDate) or @endDate is null)
 ;
+create index temp_procedure_encounters_ei on temp_procedure_encounters(encounter_id);
+create index temp_procedure_encounters_oi on temp_procedure_encounters(order_id);
 
 -- one row per procedure obs: its own order if the obs is linked to one of the encounter's pathology orders,
 -- otherwise the encounter's latest (highest order_id) pathology order
@@ -51,8 +53,15 @@ left outer join temp_procedure_encounters own on own.order_id = o.order_id and o
 where o.concept_id in (@codedProcedure,  @nonCodedProcedure)
 and o.voided = 0;
 
-update temp_procedure t
-set emr_id = zlemr(patient_id);
+create index temp_procedure_ei on temp_procedure(encounter_id);
+create index temp_procedure_pi on temp_procedure(patient_id);
+
+-- emr_id, once per patient
+drop temporary table if exists temp_emrids;
+create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
+insert into temp_emrids(patient_id) select distinct patient_id from temp_procedure;
+update temp_emrids set emr_id = zlemr(patient_id);
+update temp_procedure t inner join temp_emrids i on i.patient_id = t.patient_id set t.emr_id = i.emr_id;
 
 -- Sets visit_id from the encounter.
 update temp_procedure t
@@ -65,6 +74,7 @@ inner join encounter e on e.encounter_id = t.encounter_id
 inner join locations l on l.location_id = e.location_id
 set t.site = l.site;
 
+create index temp_procedure_vi on temp_procedure(visit_id);
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
 -- associated directly with the Visit Location — more accurate than the ancestor walk.
