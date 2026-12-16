@@ -28,27 +28,75 @@ set @dispo_external    = concept_from_mapping('PIH','8624');
 -- 1. Small lookup tables, each keyed by a primary key
 -- ---------------------------------------------------------------
 
--- user names (function runs once per user, not once per encounter)
+-- user names, picked once per user
 drop temporary table if exists temp_consult_users;
 create temporary table temp_consult_users
 (
  user_id   int(11) primary key,
  user_name varchar(255)
 );
-insert into temp_consult_users
-select user_id, person_name_of_user(user_id) from users;
+insert into temp_consult_users (user_id)
+select user_id from users;
 
--- EMR ids (function runs once per patient, not once per encounter)
+-- user names as person_name_of_user(): candidate names copied once, then picked per user in its order
+drop temporary table if exists temp_consult_user_names;
+create temporary table temp_consult_user_names
+(
+ user_id        int(11),
+ person_name_id int(11),
+ preferred      tinyint(1),
+ date_created   datetime,
+ given_name     varchar(50),
+ family_name    varchar(50),
+ index temp_consult_user_names_u (user_id)
+);
+insert into temp_consult_user_names
+select u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0
+where u.user_id in (select user_id from temp_consult_users);
+
+update temp_consult_users t
+set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_consult_user_names n
+                   where n.user_id = t.user_id
+                   order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
+
+-- EMR ids, picked once per patient
 drop temporary table if exists temp_consult_emrids;
 create temporary table temp_consult_emrids
 (
  patient_id int(11) primary key,
  emr_id     varchar(50)
 );
-insert into temp_consult_emrids
-select p.patient_id, patient_identifier(p.patient_id, @emr_identifier_type)
+insert into temp_consult_emrids (patient_id)
+select p.patient_id
 from (select distinct patient_id from encounter
       where voided = 0 and encounter_type = @consult_type_id) p;
+set @emr_id_type_id = (select patient_identifier_type_id from patient_identifier_type
+    where name = @emr_identifier_type or uuid = @emr_identifier_type order by patient_identifier_type_id limit 1);
+-- candidate identifiers of the job's patients, picked per patient below in patient_identifier()'s /
+-- dosid()'s own order (P6: one read of patient_identifier, then picks from an indexed temp table)
+drop temporary table if exists temp_consult_ids;
+create temporary table temp_consult_ids
+(
+ patient_identifier_id int(11) primary key,
+ patient_id            int(11),
+ identifier_type       int(11),
+ identifier            varchar(50),
+ preferred             tinyint(1),
+ date_created          datetime,
+ index temp_consult_ids_pt (patient_id, identifier_type)
+);
+insert into temp_consult_ids
+select i.patient_identifier_id, i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join temp_consult_emrids pts on pts.patient_id = i.patient_id
+where i.voided = 0
+and i.identifier_type in (@emr_id_type_id);
+
+-- as patient_identifier()
+update temp_consult_emrids t set t.emr_id = (select i.identifier from temp_consult_ids i where i.patient_id = t.patient_id and i.identifier_type = @emr_id_type_id
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- the latest entered obs (highest obs_id) of each question per encounter
 drop temporary table if exists temp_consult_obs_latest;
@@ -90,11 +138,12 @@ select o.encounter_id,
        max(case when o.concept_id = @return_visit_date then o.value_datetime end),
        max(case when o.concept_id = @disposition       then concept_name(o.value_coded, @locale) end),
        max(case when o.concept_id = @disposition       then o.value_coded end),
-       max(case when o.concept_id = @location_within   then location_name(o.value_text) end),
+       max(case when o.concept_id = @location_within   then ol.name end),
        max(case when o.concept_id = @location_out      then concept_name(o.value_coded, @locale) end),
-       max(case when o.concept_id = @adm_location      then location_name(o.value_text) end)
+       max(case when o.concept_id = @adm_location      then ol.name end)
 from temp_consult_obs_latest l
 inner join obs o on o.obs_id = l.obs_id
+left join location ol on ol.location_id = o.value_text and o.concept_id in (@location_within, @adm_location)
 group by o.encounter_id;
 
 -- provider: as provider(), the first non-voided encounter_provider (by id) whose provider has a name
