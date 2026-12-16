@@ -128,6 +128,7 @@ inner join relationship r on r.relationship_id =
 	where r2.person_b = t.patient_id
 	and r2.relationship in (@parent_id, @mother_id)
 	and end_date is null 
+	and r2.voided = 0
 	order by r2.date_created desc, r2.relationship_id desc limit 1)
 set t.mother_patient_id	= r.person_a ;
    
