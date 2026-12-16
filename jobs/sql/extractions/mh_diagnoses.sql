@@ -15,6 +15,7 @@ CREATE TEMPORARY TABLE all_mh_diagnosis
     site                varchar(255),
     visit_id                int,
     visit_location          varchar(100),
+    creator                 int,
     encounter_creator       text,
     provider                text,
     age_at_enc              double,
@@ -22,38 +23,86 @@ CREATE TEMPORARY TABLE all_mh_diagnosis
     diagnosis               varchar(255)
 );
 
+set @c_pih_10594 = concept_from_mapping('PIH','10594');
+
 DROP TABLE IF EXISTS temp_encounter;
 CREATE TEMPORARY TABLE temp_encounter AS
-SELECT patient_id, encounter_id, encounter_datetime, encounter_type, visit_id
+SELECT patient_id, encounter_id, encounter_datetime, encounter_type, visit_id, location_id, creator
 FROM encounter e
 WHERE e.encounter_type =@mh_enctype
 AND e.voided =0
 and (DATE(encounter_datetime) >=  date(@startDate) or @startDate is null)
 and (DATE(encounter_datetime) <=  date(@endDate) or @endDate is null);;
 
+create index temp_encounter_ei on temp_encounter(encounter_id);
+
 DROP TABLE IF EXISTS temp_obs;
 CREATE TEMPORARY TABLE temp_obs AS 
 SELECT o.person_id, o.obs_id , o.obs_datetime , o.encounter_id, o.value_coded, o.concept_id, o.voided 
 FROM obs o INNER JOIN temp_encounter te ON te.encounter_id=o.encounter_id 
 WHERE o.voided =0
-AND o.concept_id = concept_from_mapping('PIH','10594');
+AND o.concept_id = @c_pih_10594;
 
+create index temp_obs_ei on temp_obs(encounter_id);
 
-INSERT INTO all_mh_diagnosis(patient_id,emr_id,encounter_id,encounter_datetime,encounter_location_name,visit_id,encounter_creator,provider,age_at_enc,gender,diagnosis)
+INSERT INTO all_mh_diagnosis(patient_id,encounter_id,encounter_datetime,encounter_location_name,visit_id,creator,age_at_enc,gender,diagnosis)
 SELECT
-patient_id,
-zlemr(patient_id) emr_id,
+e.patient_id,
 e.encounter_id,
 e.encounter_datetime ,
-encounter_location_name(e.encounter_id) encounter_location_name,
+l.name encounter_location_name,
 e.visit_id,
-encounter_creator(e.encounter_id) encounter_creator,
-provider(e.encounter_id) provider,
-age_at_enc(patient_id, e.encounter_id) age_at_enc,
-gender(patient_id),
-value_coded_name(o.obs_id,'en') diagnosis
+e.creator,
+TIMESTAMPDIFF(YEAR, p.birthdate, e.encounter_datetime) age_at_enc,
+if(p.voided = 0, p.gender, null) gender,
+concept_name(o.value_coded, @locale) diagnosis
 FROM temp_encounter e INNER JOIN temp_obs o ON e.encounter_id=o.encounter_id
-INNER JOIN person p ON p.person_id = e.patient_id;
+INNER JOIN person p ON p.person_id = e.patient_id
+LEFT OUTER JOIN location l ON l.location_id = e.location_id;
+
+create index all_mh_diagnosis_ei on all_mh_diagnosis(encounter_id);
+
+-- emr_id once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_mh_dx_emrids;
+CREATE TEMPORARY TABLE temp_mh_dx_emrids (patient_id int primary key, emr_id varchar(50));
+INSERT INTO temp_mh_dx_emrids(patient_id) SELECT DISTINCT patient_id FROM all_mh_diagnosis;
+UPDATE temp_mh_dx_emrids SET emr_id = zlemr(patient_id);
+
+UPDATE all_mh_diagnosis t
+INNER JOIN temp_mh_dx_emrids i ON i.patient_id = t.patient_id
+SET t.emr_id = i.emr_id;
+
+-- encounter_creator once per user
+DROP TEMPORARY TABLE IF EXISTS temp_mh_dx_users;
+CREATE TEMPORARY TABLE temp_mh_dx_users (creator int primary key, creator_name text);
+INSERT INTO temp_mh_dx_users(creator) SELECT DISTINCT creator FROM all_mh_diagnosis WHERE creator IS NOT NULL;
+UPDATE temp_mh_dx_users SET creator_name = person_name_of_user(creator);
+
+UPDATE all_mh_diagnosis t
+INNER JOIN temp_mh_dx_users u ON u.creator = t.creator
+SET t.encounter_creator = u.creator_name;
+
+-- provider: the first non-voided encounter provider (by encounter_provider_id) that has a non-voided name
+DROP TEMPORARY TABLE IF EXISTS temp_mh_dx_provider;
+CREATE TEMPORARY TABLE temp_mh_dx_provider (encounter_id int primary key, encounter_provider_id int, provider_name text);
+INSERT INTO temp_mh_dx_provider(encounter_id, encounter_provider_id)
+SELECT ep.encounter_id, min(ep.encounter_provider_id)
+FROM encounter_provider ep
+INNER JOIN temp_encounter e ON e.encounter_id = ep.encounter_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+WHERE ep.voided = 0
+AND EXISTS (SELECT 1 FROM person_name pn WHERE pn.person_id = pv.person_id AND pn.voided = 0)
+GROUP BY ep.encounter_id;
+
+UPDATE temp_mh_dx_provider t
+INNER JOIN encounter_provider ep ON ep.encounter_provider_id = t.encounter_provider_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+SET t.provider_name = (SELECT CONCAT(pn.given_name, ' ', pn.family_name) FROM person_name pn
+    WHERE pn.person_id = pv.person_id AND pn.voided = 0 ORDER BY pn.person_name_id LIMIT 1);
+
+UPDATE all_mh_diagnosis t
+INNER JOIN temp_mh_dx_provider p ON p.encounter_id = t.encounter_id
+SET t.provider = p.provider_name;
 
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 UPDATE all_mh_diagnosis t
