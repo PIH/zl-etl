@@ -125,12 +125,6 @@ and o.concept_id = @mothersGroup;
 
 create index temp_mg_obs_ci on temp_mg_obs(person_id, obs_datetime);
 
-update temp_J9_patients t
-inner join obs o on o.obs_id =
-	(select o2.obs_id from temp_mg_obs o2
-	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
-set t.J9_group = o.value_text;
 
 -- ------------- latest expected delivery date -------------------------
 DROP TEMPORARY TABLE IF EXISTS temp_edd_obs;
@@ -143,12 +137,6 @@ and o.concept_id = @edd;
 
 create index temp_edd_obs_ci on temp_edd_obs(person_id, obs_datetime);
 
-update temp_J9_patients t
-inner join obs o on o.obs_id =
-	(select o2.obs_id from temp_edd_obs o2
-	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
-set t.estimated_delivery_date = date(o.value_datetime);
 
 -- ------------- latest actual delivery date -------------------------
 DROP TEMPORARY TABLE IF EXISTS temp_add_obs;
@@ -161,11 +149,39 @@ and o.concept_id = @add;
 
 create index temp_add_obs_ci on temp_add_obs(person_id, obs_datetime);
 
+
+-- latest of each per patient, picked once per patient
+drop temporary table if exists temp_j9_latest_obs;
+create temporary table temp_j9_latest_obs
+(
+    patient_id int(11) primary key,
+    mg_obs_id  int(11),
+    edd_obs_id int(11),
+    add_obs_id int(11)
+);
+insert into temp_j9_latest_obs (patient_id, mg_obs_id, edd_obs_id, add_obs_id)
+select t.patient_id,
+    (select o2.obs_id from temp_mg_obs o2 where o2.person_id = t.patient_id
+     order by o2.obs_datetime desc, o2.obs_id desc limit 1),
+    (select o2.obs_id from temp_edd_obs o2 where o2.person_id = t.patient_id
+     order by o2.obs_datetime desc, o2.obs_id desc limit 1),
+    (select o2.obs_id from temp_add_obs o2 where o2.person_id = t.patient_id
+     order by o2.obs_datetime desc, o2.obs_id desc limit 1)
+from temp_J9_patients t;
+
 update temp_J9_patients t
-inner join obs o on o.obs_id =
-	(select o2.obs_id from temp_add_obs o2
-	where o2.person_id = t.patient_id
-	order by o2.obs_datetime desc, o2.obs_id desc limit 1)
+inner join temp_j9_latest_obs l on l.patient_id = t.patient_id
+inner join obs o on o.obs_id = l.mg_obs_id
+set t.J9_group = o.value_text;
+
+update temp_J9_patients t
+inner join temp_j9_latest_obs l on l.patient_id = t.patient_id
+inner join obs o on o.obs_id = l.edd_obs_id
+set t.estimated_delivery_date = date(o.value_datetime);
+
+update temp_J9_patients t
+inner join temp_j9_latest_obs l on l.patient_id = t.patient_id
+inner join obs o on o.obs_id = l.add_obs_id
 set t.actual_delivery_date = date(o.value_datetime);
 
 -- Baby's mother: return dossier id of mother (parent who is female) if the patient is < 1 year
