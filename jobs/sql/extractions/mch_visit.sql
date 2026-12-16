@@ -1236,7 +1236,7 @@ set t.visit_location = l.location_name,
 
 # final query
 SELECT
-    emr_id,
+    emr_id as `ZLEMR(patient_id)`,
     CONCAT(@partition,'-',encounter_id),
     concat(@partition, '-', mch_program_id),
     visit_date,
