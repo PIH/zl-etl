@@ -438,12 +438,39 @@ LEFT OUTER JOIN location lp ON lp.location_id = l.parent_location
 LEFT OUTER JOIN location lp2 ON lp2.location_id = lp.parent_location
 	SET tbf.test_location = if(l.parent_location is null, l.name, if(lp.parent_location is null, lp.name, lp2.name));
 
--- identifiers once per patient
+-- identifiers per patient
 DROP TEMPORARY TABLE IF EXISTS temp_tb_patients;
 CREATE TEMPORARY TABLE temp_tb_patients (patient_id INT(11) PRIMARY KEY, emr_id VARCHAR(50), dossier_id VARCHAR(50));
 INSERT INTO temp_tb_patients (patient_id)
 SELECT DISTINCT patient_id FROM temp_tb_final_query WHERE patient_id IS NOT NULL;
-UPDATE temp_tb_patients SET emr_id = zlemr(patient_id), dossier_id = dosId(patient_id);
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_tb_emr_ids;
+create temporary table temp_tb_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_tb_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_tb_patients);
+
+-- dossier numbers as dosId(): non-voided, preferred then earliest created then lowest id
+drop temporary table if exists temp_tb_dossier_ids;
+create temporary table temp_tb_dossier_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_tb_dossier_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566'
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_tb_patients);
+
+UPDATE temp_tb_patients t
+SET t.emr_id = (select i.identifier from temp_tb_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+UPDATE temp_tb_patients t
+SET t.dossier_id = (select i.identifier from temp_tb_dossier_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
    
 ## Final query
 SELECT
