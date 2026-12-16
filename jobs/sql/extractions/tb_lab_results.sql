@@ -40,9 +40,11 @@ CREATE TEMPORARY TABLE temp_tb_smear_results
 );
 
 # patient and encounter IDs
+set @c_pih_tuberculosis_smear_result = concept_from_mapping('PIH','TUBERCULOSIS SMEAR RESULT');
 INSERT INTO temp_tb_smear_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
 SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'smear', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
-    concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
+    concept_id = @c_pih_tuberculosis_smear_result;
+create index temp_tb_smear_results_ei on temp_tb_smear_results(encounter_id);
 
 # specimen collection date estimated
 set @c_pih_11781 = concept_from_mapping('PIH','11781');
@@ -94,9 +96,11 @@ CREATE TEMPORARY TABLE temp_tb_culture_results
 );
 
 # patient and encounter IDs
+set @c_pih_tuberculosis_culture_result = concept_from_mapping('PIH','TUBERCULOSIS CULTURE RESULT');
 INSERT INTO temp_tb_culture_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
 SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'culture', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
-    concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
+    concept_id = @c_pih_tuberculosis_culture_result;
+create index temp_tb_culture_results_ei on temp_tb_culture_results(encounter_id);
 
 # specimen collection date estimated
 set @c_pih_11781 = concept_from_mapping('PIH','11781');
@@ -145,9 +149,11 @@ CREATE TEMPORARY TABLE temp_tb_genxpert_results
 );
 
 # patient and encounter IDs
+set @c_ciel_162202 = concept_from_mapping('CIEL','162202');
 INSERT INTO temp_tb_genxpert_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
 SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'genxpert', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
-    concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202');
+    concept_id = @c_ciel_162202;
+create index temp_tb_genxpert_results_ei on temp_tb_genxpert_results(encounter_id);
 
 # sample taken date
 UPDATE temp_tb_genxpert_results tbs INNER JOIN encounter e ON e.voided = 0 AND tbs.encounter_id=e.encounter_id
@@ -200,9 +206,11 @@ CREATE TEMPORARY TABLE temp_tb_skin_results
 );
 
 # patient and encounter IDs
+set @c_pih_tuberculin_skin_test = concept_from_mapping('PIH','TUBERCULIN SKIN TEST');
 INSERT INTO temp_tb_skin_results (patient_id, encounter_id, specimen_collection_date, test_related_to, test_type, test_status, date_created, creator, obs_id)
 SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'skin test', 'performed', date_created, creator, obs_id FROM obs WHERE voided = 0 AND
-    concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST');
+    concept_id = @c_pih_tuberculin_skin_test;
+create index temp_tb_skin_results_ei on temp_tb_skin_results(encounter_id);
 
 # specimen collection date estimated
 set @c_pih_11781 = concept_from_mapping('PIH','11781');
@@ -258,9 +266,11 @@ CREATE TEMPORARY TABLE temp_reason_no_smear
     obs_id                      INT(11)
 );
 
+set @c_ciel_165182 = concept_from_mapping('CIEL','165182');
 INSERT INTO temp_reason_no_smear(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
 SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'smear', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
-    ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
+    ord.voided = 0 AND o.concept_id = @c_ciel_165182 AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = @c_pih_tuberculosis_smear_result;
+create index temp_reason_no_smear_ei on temp_reason_no_smear(encounter_id);
 
 set @c_pih_date_of_test_results = concept_from_mapping('PIH','Date of test results');
 UPDATE temp_reason_no_smear trs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_date_of_test_results
@@ -294,7 +304,8 @@ CREATE TEMPORARY TABLE temp_reason_no_culture
 
 INSERT INTO temp_reason_no_culture(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
 SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'culture', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
-    ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
+    ord.voided = 0 AND o.concept_id = @c_ciel_165182 AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = @c_pih_tuberculosis_culture_result;
+create index temp_reason_no_culture_ei on temp_reason_no_culture(encounter_id);
 
 set @c_pih_date_of_test_results = concept_from_mapping('PIH','Date of test results');
 UPDATE temp_reason_no_culture trs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_date_of_test_results
@@ -328,7 +339,8 @@ CREATE TEMPORARY TABLE temp_reason_no_genxpert
 
 INSERT INTO temp_reason_no_genxpert(patient_id, encounter_id, specimen_collection_date, order_id, order_number, test_related_to, test_type, test_status, reason_test_not_perform , date_created, creator, obs_id)
 SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'genxpert', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
-    ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202');
+    ord.voided = 0 AND o.concept_id = @c_ciel_165182 AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = @c_ciel_162202;
+create index temp_reason_no_genxpert_ei on temp_reason_no_genxpert(encounter_id);
 
 UPDATE temp_reason_no_genxpert trs INNER JOIN encounter e ON e.voided = 0 AND trs.encounter_id = e.encounter_id
     SET specimen_collection_date = DATE(e.encounter_datetime);
@@ -417,14 +429,27 @@ UPDATE temp_tb_final_query t SET t.index_desc =
                                   AND (c.test_type > t.test_type
                                        OR (c.test_type = t.test_type AND c.tb_lab_result_id > t.tb_lab_result_id))))))))) + 1;
 
+-- test location: the encounter location's top ancestor, up to 2 levels (as encounter_parent_location_name())
+create index temp_tb_final_query_ei on temp_tb_final_query(encounter_id);
 UPDATE temp_tb_final_query tbf
-	SET test_location = encounter_parent_location_name(encounter_id);
+INNER JOIN encounter e ON e.encounter_id = tbf.encounter_id
+INNER JOIN location l ON l.location_id = e.location_id
+LEFT OUTER JOIN location lp ON lp.location_id = l.parent_location
+LEFT OUTER JOIN location lp2 ON lp2.location_id = lp.parent_location
+	SET tbf.test_location = if(l.parent_location is null, l.name, if(lp.parent_location is null, lp.name, lp2.name));
+
+-- identifiers once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_tb_patients;
+CREATE TEMPORARY TABLE temp_tb_patients (patient_id INT(11) PRIMARY KEY, emr_id VARCHAR(50), dossier_id VARCHAR(50));
+INSERT INTO temp_tb_patients (patient_id)
+SELECT DISTINCT patient_id FROM temp_tb_final_query WHERE patient_id IS NOT NULL;
+UPDATE temp_tb_patients SET emr_id = zlemr(patient_id), dossier_id = dosId(patient_id);
    
 ## Final query
 SELECT
     concat(@partition,'-',tb_lab_result_id),
-    zlemr(patient_id),
-    dosId(patient_id),
+    tp.emr_id `zlemr(patient_id)`,
+    tp.dossier_id `dosId(patient_id)`,
     concat(@partition,'-',encounter_id),
     test_location, 
     specimen_collection_date,
@@ -438,7 +463,9 @@ SELECT
     test_result_numeric,
     index_asc,
     index_desc,
-    date_created as date_entered,
-    username(creator) as user_entered
+    tf.date_created as date_entered,
+    ifnull(u.username, u.system_id) as user_entered
 FROM temp_tb_final_query tf
-ORDER BY patient_id, index_asc;
+LEFT OUTER JOIN temp_tb_patients tp ON tp.patient_id = tf.patient_id
+LEFT OUTER JOIN users u ON u.user_id = tf.creator
+ORDER BY tf.patient_id, tf.index_asc;
