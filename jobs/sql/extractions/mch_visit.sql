@@ -393,7 +393,8 @@ UPDATE temp_obgyn_visit t
     INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id
     AND l.concept_id = @referred_from_facility_id
     INNER JOIN temp_obs o ON o.obs_id = l.obs_id
-    SET t.referred_from_facility = LOCATION_NAME(o.value_text);
+    LEFT OUTER JOIN location rl ON rl.location_id = o.value_text
+    SET t.referred_from_facility = rl.name;
 
 set @c_pih_method_of_family_planning = concept_from_mapping('PIH','METHOD OF FAMILY PLANNING');
 set @c_ciel_1873 = concept_from_mapping('CIEL','1873');
