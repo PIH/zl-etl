@@ -51,11 +51,37 @@ CREATE TEMPORARY TABLE temp_user_roles_users (
     last_login_date     datetime,
     num_logins_recorded int
 );
-INSERT INTO temp_user_roles_users(user_id, first_name, last_name)
-SELECT      u.user_id, person_given_name(u.person_id), person_family_name(u.person_id)
+INSERT INTO temp_user_roles_users(user_id)
+SELECT      u.user_id
 FROM        users u
 WHERE       u.user_id in (select user_id from temp_user_roles)
 ;
+
+-- first / last name as person_given_name() / person_family_name(): candidate names copied once,
+-- then picked per user in their order
+DROP TEMPORARY TABLE IF EXISTS temp_user_roles_names;
+CREATE TEMPORARY TABLE temp_user_roles_names (
+    user_id         int,
+    person_name_id  int,
+    preferred       tinyint(1),
+    date_created    datetime,
+    given_name      varchar(50),
+    family_name     varchar(50),
+    index temp_user_roles_names_u (user_id)
+);
+INSERT INTO temp_user_roles_names
+SELECT      u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+FROM        users u
+INNER JOIN  person_name pn ON pn.person_id = u.person_id AND pn.voided = 0
+WHERE       u.user_id in (select user_id from temp_user_roles_users)
+;
+
+UPDATE temp_user_roles_users t
+SET t.first_name = (SELECT n.given_name FROM temp_user_roles_names n WHERE n.user_id = t.user_id
+                    ORDER BY n.preferred desc, n.date_created desc, n.person_name_id desc LIMIT 1);
+UPDATE temp_user_roles_users t
+SET t.last_name = (SELECT n.family_name FROM temp_user_roles_names n WHERE n.user_id = t.user_id
+                    ORDER BY n.preferred desc, n.date_created desc, n.person_name_id desc LIMIT 1);
 
 -- logins per user, in one grouped pass (as user_latest_login() and user_num_logins())
 UPDATE temp_user_roles_users t
