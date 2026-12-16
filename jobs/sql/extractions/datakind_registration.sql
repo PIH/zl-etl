@@ -15,17 +15,27 @@ SELECT
 FROM
     patient p
         LEFT JOIN
-    encounter e ON p.patient_id = e.patient_id
-        AND e.voided = 0
-        AND p.voided = 0
-        AND e.encounter_type = @reg_encounter_type
+    -- one registration encounter per patient: the first (lowest encounter_id), as loc_registered() does
+    (SELECT patient_id, MIN(encounter_id) AS encounter_id
+     FROM encounter
+     WHERE voided = 0
+     AND encounter_type = @reg_encounter_type
+     GROUP BY patient_id) re ON re.patient_id = p.patient_id
+        LEFT JOIN
+    encounter e ON e.encounter_id = re.encounter_id
         LEFT JOIN
     person d ON d.person_id = p.patient_id
         AND d.voided = 0
         LEFT JOIN
-    person_attribute pa ON pa.person_id = p.patient_id
-        AND pa.voided = 0
-        AND pa.person_attribute_type_id = @healthCenterAttr
+    -- one health center per patient: the latest attribute (highest id), as all_patients does
+    (SELECT person_id, MAX(person_attribute_id) AS person_attribute_id
+     FROM person_attribute
+     WHERE voided = 0
+     AND person_attribute_type_id = @healthCenterAttr
+     GROUP BY person_id) hc ON hc.person_id = p.patient_id
+        LEFT JOIN
+    person_attribute pa ON pa.person_attribute_id = hc.person_attribute_id
         LEFT JOIN
     location l ON l.location_id = pa.value
+WHERE p.voided = 0
 ORDER BY p.patient_id;
