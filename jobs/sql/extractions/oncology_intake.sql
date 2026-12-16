@@ -199,23 +199,16 @@ SET ecog_obs_group_id = (
 
 -- ecog_status
 set @c_pih_10358 = concept_from_mapping('PIH','10358');
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
--- AND o.concept_id = @c_pih_10358
-AND o.voided =0
+UPDATE oncology_intake oi
 SET ecog_status = obs_from_group_id_value_numeric(ecog_obs_group_id, 'PIH','10358');
 
 
 -- ecog_date
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.voided =0
+UPDATE oncology_intake oi
 SET ecog_date = obs_from_group_id_value_datetime(ecog_obs_group_id,'PIH','11780');
 
 -- ecog_not_evaluated
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.voided =0
+UPDATE oncology_intake oi
 SET ecog_evaluated = obs_from_group_id_value_coded(ecog_obs_group_id,'PIH','11778','en');
 
 
@@ -232,23 +225,16 @@ SET zldsi_obs_group_id = (
 
 -- zldsi_status
 set @c_pih_10584 = concept_from_mapping('PIH','10584');
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
--- AND o.concept_id = @c_pih_10584
-AND o.voided =0
+UPDATE oncology_intake oi
 SET zldsi_status =  obs_from_group_id_value_numeric(zldsi_obs_group_id, 'PIH','10584');
 
 
 -- zldsi_date
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.voided =0
+UPDATE oncology_intake oi
 SET zldsi_date = obs_from_group_id_value_datetime(zldsi_obs_group_id,'PIH','11780');
 
 -- ecog_not_evaluated
-UPDATE oncology_intake oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.voided =0
+UPDATE oncology_intake oi
 SET zldsi_evaluated = obs_from_group_id_value_coded(zldsi_obs_group_id,'PIH','11778','en');
 
 SELECT
