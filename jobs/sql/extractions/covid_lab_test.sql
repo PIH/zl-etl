@@ -428,7 +428,10 @@ UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON t
 -- EMR ids once per patient
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_emrids;
 CREATE TEMPORARY TABLE temp_covid_lab_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
-INSERT INTO temp_covid_lab_emrids (patient_id) SELECT DISTINCT person_id FROM temp_covid_lab_specimen_set;
+INSERT INTO temp_covid_lab_emrids (patient_id)
+SELECT person_id FROM temp_covid_lab_specimen_set
+UNION
+SELECT patient_id FROM temp_covid_lab_app_result WHERE patient_id IS NOT NULL;
 UPDATE temp_covid_lab_emrids SET emr_id = zlemr(patient_id);
 
 ### Final query
@@ -496,7 +499,7 @@ SELECT * FROM
     genexpert_results
  FROM temp_final_query q
  UNION ALL SELECT
-    patient_id,
+    ids.emr_id,
     concat(@partition,'-',encounter_id),
     obs_id,
     encounter_date,
@@ -518,4 +521,5 @@ SELECT * FROM
     pcr_results,
     genexpert,
     genexpert_results
-    FROM temp_covid_lab_app_result r) a;
+    FROM temp_covid_lab_app_result r
+    LEFT OUTER JOIN temp_covid_lab_emrids ids ON ids.patient_id = r.patient_id) a;
