@@ -161,10 +161,11 @@ SELECT
 	DATE(e.encounter_datetime),
 	l.name,
     e.date_created,
-    e.creator
+    IFNULL(u.username, u.system_id)
 FROM
 	encounter e
 LEFT OUTER JOIN location l ON l.location_id = e.location_id
+LEFT OUTER JOIN users u ON u.user_id = e.creator
 WHERE
 	e.voided = 0
 	AND e.encounter_type IN (@et_covid_admission, @et_covid_progress)
