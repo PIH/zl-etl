@@ -162,7 +162,9 @@ from patient_state ps
 INNER JOIN patient_program pp ON pp.patient_program_id =ps.patient_program_id 
 inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 inner join ncd_patient_table t on t.patient_id = pp.patient_id
-WHERE  pp.program_id =@ncd_program_id;
+WHERE  pp.program_id =@ncd_program_id
+AND ps.voided = 0
+AND pp.voided = 0;
 create index temp_ncd_states_pi on temp_ncd_states(patient_id, start_date);
 
 UPDATE ncd_patient_table tt 
