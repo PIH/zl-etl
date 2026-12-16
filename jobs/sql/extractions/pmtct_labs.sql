@@ -17,12 +17,14 @@ create temporary table temp_pmtct_patients
 select pp.patient_id, ps.start_date, ps.end_date from patient_program pp 
 inner join patient_state ps on ps.patient_program_id = pp.patient_program_id 
 where pp.program_id = @hivProgram
-and ps.state = @patientPregnantState;
+and ps.state = @patientPregnantState
+and pp.voided = 0
+and ps.voided = 0;
 
--- this pulls all lab encounters for patients in pmtct program
+-- this pulls all lab encounters for patients in pmtct program (once, if in more than one pregnancy period)
 drop temporary table if exists temp_lab_encounters;
 create temporary table temp_lab_encounters
-select e.encounter_id from encounter e
+select distinct e.encounter_id from encounter e
 inner join temp_pmtct_patients t 
 	on t.patient_id = e.patient_id 
 	and (t.start_date <= e.encounter_datetime and (e.encounter_datetime <= t.end_date or t.end_date is null))
