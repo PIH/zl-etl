@@ -268,7 +268,19 @@ CREATE INDEX temp_covid_diagnosis_order_og ON temp_covid_diagnosis_order(obs_gro
 DROP TEMPORARY TABLE IF EXISTS temp_covid_diagnoses_emrids;
 CREATE TEMPORARY TABLE temp_covid_diagnoses_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
 INSERT INTO temp_covid_diagnoses_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_covid_encounters;
-UPDATE temp_covid_diagnoses_emrids SET emr_id = zlemr(patient_id);
+DROP TEMPORARY TABLE IF EXISTS temp_covid_diagnoses_identifiers;
+CREATE TEMPORARY TABLE temp_covid_diagnoses_identifiers (patient_identifier_id INT PRIMARY KEY, patient_id INT, identifier VARCHAR(50), preferred TINYINT, date_created DATETIME,
+    INDEX (patient_id, preferred, date_created, patient_identifier_id));
+INSERT INTO temp_covid_diagnoses_identifiers (patient_identifier_id, patient_id, identifier, preferred, date_created)
+SELECT i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+FROM patient_identifier i
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type AND (pit.name = 'ZL EMR ID' OR pit.uuid = 'ZL EMR ID')
+INNER JOIN temp_covid_diagnoses_emrids t ON t.patient_id = i.patient_id
+WHERE i.voided = 0;
+-- as zlemr(): preferred first, then the latest created
+UPDATE temp_covid_diagnoses_emrids t SET emr_id =
+    (SELECT i.identifier FROM temp_covid_diagnoses_identifiers i WHERE i.patient_id = t.patient_id
+     ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 ##### FINAL QUERY EXECUTION
 SELECT
