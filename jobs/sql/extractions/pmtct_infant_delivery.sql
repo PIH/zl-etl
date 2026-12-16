@@ -130,6 +130,7 @@ inner join (select o.patient_id, min(ifnull(o.scheduled_date, o.date_activated))
             from orders o
             where o.patient_id in (select e.patient_id from temp_eid e)
             and o.order_reason = @c_pih_11197
+            and o.voided = 0
             group by o.patient_id) a on a.patient_id = t.patient_id
 set t.art_start_date = a.art_start_date;
 
@@ -138,6 +139,7 @@ update temp_eid_patient t
 set is_active_on_art = 1
 where exists (select 1 from orders o
               where o.patient_id = t.patient_id and o.order_reason = @c_pih_11197
+              and o.voided = 0
               and ifnull(o.scheduled_date, o.date_activated) <= NOW()
               and (ifnull(o.date_stopped, o.auto_expire_date) is null
                    or (ifnull(o.date_stopped, o.auto_expire_date) > now())));
