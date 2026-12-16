@@ -172,26 +172,38 @@ inner join encounter e on e.encounter_id = t.encounter_id
 inner join temp_mch_diagnoses_creators u on u.user_id = e.creator
 set t.entered_by = u.user_name;
 
--- provider: as provider(), the first non-voided encounter provider (by encounter_provider_id) that has a
--- non-voided name, named by that person's first non-voided name; once per encounter
+-- provider: as provider() picks it, the first non-voided encounter provider (by encounter_provider_id) that has a
+-- non-voided name, named by that person's first non-voided name (lowest person_name_id); grouped once
 drop temporary table if exists temp_mch_diagnoses_provider;
-create temporary table temp_mch_diagnoses_provider (encounter_id int primary key, encounter_provider_id int, provider_name varchar(255));
+create temporary table temp_mch_diagnoses_provider (encounter_id int primary key, encounter_provider_id int, person_id int, person_name_id int);
 insert into temp_mch_diagnoses_provider (encounter_id, encounter_provider_id)
 select ep.encounter_id, min(ep.encounter_provider_id)
 from encounter_provider ep
-inner join (select distinct encounter_id from temp_mch_diagnoses) t on t.encounter_id = ep.encounter_id
+inner join (select distinct encounter_id as encounter_id from temp_mch_diagnoses) t on t.encounter_id = ep.encounter_id
 inner join provider pv on pv.provider_id = ep.provider_id
 where ep.voided = 0
 and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
 group by ep.encounter_id;
+
 update temp_mch_diagnoses_provider p
 inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
 inner join provider pv on pv.provider_id = ep.provider_id
-set p.provider_name = (select concat(pn.given_name, ' ', pn.family_name) from person_name pn
-                       where pn.person_id = pv.person_id and pn.voided = 0 order by pn.person_name_id limit 1);
-update temp_mch_diagnoses t
-inner join temp_mch_diagnoses_provider p on p.encounter_id = t.encounter_id
-set t.provider = p.provider_name;
+set p.person_id = pv.person_id;
+
+drop temporary table if exists temp_mch_diagnoses_provider_name;
+create temporary table temp_mch_diagnoses_provider_name (person_id int primary key, person_name_id int);
+insert into temp_mch_diagnoses_provider_name (person_id, person_name_id)
+select pn.person_id, min(pn.person_name_id)
+from person_name pn
+inner join (select distinct person_id from temp_mch_diagnoses_provider) p on p.person_id = pn.person_id
+where pn.voided = 0
+group by pn.person_id;
+
+update temp_mch_diagnoses x
+inner join temp_mch_diagnoses_provider p on p.encounter_id = x.encounter_id
+inner join temp_mch_diagnoses_provider_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set x.provider = concat(pn.given_name, ' ', pn.family_name);
 
 -- order and certainty: the diagnosis groups' obs read once, the latest entered (highest obs_id) per group and
 -- question (as diagnoses.sql does)
