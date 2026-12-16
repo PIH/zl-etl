@@ -48,8 +48,22 @@ set t.emr_id = zlemrid_from_temp(t.patient_id);
 update chemo_regimens 
 set chemo_regimen_name = concept_name(chemo_regimen_id, 'en');
 
-update chemo_regimens
-set other_regimen = obs_comments(encounter_id, 'PIH','10506','PIH','5622')
+-- other_regimen: as obs_comments(encounter_id, 'PIH','10506','PIH','5622'), the comment of the encounter's latest
+-- (date_created, obs_id) "other" regimen obs
+set @c_pih_5622 = concept_from_mapping('PIH','5622');
+drop temporary table if exists temp_other_regimen;
+create temporary table temp_other_regimen
+select o.encounter_id, o.date_created, o.obs_id, o.comments
+from (select distinct encounter_id from chemo_regimens where chemo_regimen_name = 'Other') t
+inner join obs o on o.encounter_id = t.encounter_id
+where o.voided = 0
+and o.concept_id = @chemo_regimen_id
+and o.value_coded = @c_pih_5622;
+create index temp_other_regimen_ei on temp_other_regimen(encounter_id, date_created, obs_id);
+
+update chemo_regimens t
+set other_regimen = (select r.comments from temp_other_regimen r where r.encounter_id = t.encounter_id
+                     order by r.date_created desc, r.obs_id desc limit 1)
 where chemo_regimen_name = 'Other';
 
 select 
