@@ -94,11 +94,22 @@ WHERE ep.voided = 0
 AND EXISTS (SELECT 1 FROM person_name pn WHERE pn.person_id = pv.person_id AND pn.voided = 0)
 GROUP BY ep.encounter_id;
 
+-- provider's name: lowest non-voided person_name_id per provider person
+DROP TEMPORARY TABLE IF EXISTS temp_mh_dx_provider_name;
+CREATE TEMPORARY TABLE temp_mh_dx_provider_name (person_id INT PRIMARY KEY, person_name_id INT);
+INSERT INTO temp_mh_dx_provider_name
+SELECT pn.person_id, MIN(pn.person_name_id) FROM person_name pn
+WHERE pn.voided = 0 AND pn.person_id IN (SELECT pv.person_id FROM temp_mh_dx_provider t
+    INNER JOIN encounter_provider ep ON ep.encounter_provider_id = t.encounter_provider_id
+    INNER JOIN provider pv ON pv.provider_id = ep.provider_id)
+GROUP BY pn.person_id;
+
 UPDATE temp_mh_dx_provider t
 INNER JOIN encounter_provider ep ON ep.encounter_provider_id = t.encounter_provider_id
 INNER JOIN provider pv ON pv.provider_id = ep.provider_id
-SET t.provider_name = (SELECT CONCAT(pn.given_name, ' ', pn.family_name) FROM person_name pn
-    WHERE pn.person_id = pv.person_id AND pn.voided = 0 ORDER BY pn.person_name_id LIMIT 1);
+INNER JOIN temp_mh_dx_provider_name n ON n.person_id = pv.person_id
+INNER JOIN person_name pn ON pn.person_name_id = n.person_name_id
+SET t.provider_name = CONCAT(pn.given_name, ' ', pn.family_name);
 
 UPDATE all_mh_diagnosis t
 INNER JOIN temp_mh_dx_provider p ON p.encounter_id = t.encounter_id

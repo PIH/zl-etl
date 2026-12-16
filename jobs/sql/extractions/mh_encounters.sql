@@ -166,11 +166,22 @@ where ep.voided = 0
 and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
 group by ep.encounter_id;
 
+-- provider's name: lowest non-voided person_name_id per provider person
+drop temporary table if exists temp_mh_provider_name;
+create temporary table temp_mh_provider_name (person_id int primary key, person_name_id int);
+insert into temp_mh_provider_name
+select pn.person_id, min(pn.person_name_id) from person_name pn
+where pn.voided = 0 and pn.person_id in (select pv.person_id from temp_mh_provider t
+    inner join encounter_provider ep on ep.encounter_provider_id = t.encounter_provider_id
+    inner join provider pv on pv.provider_id = ep.provider_id)
+group by pn.person_id;
+
 update temp_mh_provider t
 inner join encounter_provider ep on ep.encounter_provider_id = t.encounter_provider_id
 inner join provider pv on pv.provider_id = ep.provider_id
-set t.provider_name = (select concat(pn.given_name, ' ', pn.family_name) from person_name pn
-    where pn.person_id = pv.person_id and pn.voided = 0 order by pn.person_name_id limit 1);
+inner join temp_mh_provider_name n on n.person_id = pv.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set t.provider_name = concat(pn.given_name, ' ', pn.family_name);
 
 update temp_mh_encounters t
 inner join temp_mh_provider p on p.encounter_id = t.encounter_id
