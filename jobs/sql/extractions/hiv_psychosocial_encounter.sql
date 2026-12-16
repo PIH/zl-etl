@@ -129,18 +129,19 @@ set @c_pih_yes = concept_from_mapping('PIH','YES');
 set @c_pih_no = concept_from_mapping('PIH','NO');
 
 -- Follow Up ----- 
+-- each flag is 1 when this encounter records the answer (NULL otherwise, as before)
 
-UPDATE temp_hiv_encs
-SET return_to_care_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_13161, null);
+UPDATE temp_hiv_encs t
+SET return_to_care_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_13161), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET undetected_vl_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_11547, null);
+UPDATE temp_hiv_encs t
+SET undetected_vl_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_11547), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET inadherence_to_treatment_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_12416, null);
+UPDATE temp_hiv_encs t
+SET inadherence_to_treatment_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_12416), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET other_follow_up=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20105, @c_pih_5622, null);
+UPDATE temp_hiv_encs t
+SET other_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_5622), 1, NULL);
 
 UPDATE temp_hiv_encs
 SET other_follow_up_text=obs_comments_from_temp_using_concept_id(encounter_id, @c_pih_20105, @c_pih_5622);
@@ -148,26 +149,26 @@ SET other_follow_up_text=obs_comments_from_temp_using_concept_id(encounter_id, @
 
 -- Monitoring ----- 
 
-UPDATE temp_hiv_encs
-SET home_visit_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_13181, null);
+UPDATE temp_hiv_encs t
+SET home_visit_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_13181), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET support_group_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2442, null);
+UPDATE temp_hiv_encs t
+SET support_group_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_2442), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET food_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_1847, null);
+UPDATE temp_hiv_encs t
+SET food_support_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_1847), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET financial_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_1398, null);
+UPDATE temp_hiv_encs t
+SET financial_support_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_1398), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET income_generator_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_13218, null);
+UPDATE temp_hiv_encs t
+SET income_generator_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_13218), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET school_support_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2863, null);
+UPDATE temp_hiv_encs t
+SET school_support_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_2863), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET other_monitoring=answerEverExists_from_temp_using_concept_id(patient_id, @c_pih_20103, @c_pih_2923, null);
+UPDATE temp_hiv_encs t
+SET other_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_2923), 1, NULL);
 
 UPDATE temp_hiv_encs
 SET other_monitoring_text=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_2923);
