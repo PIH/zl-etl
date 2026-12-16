@@ -209,6 +209,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_antibody
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -227,6 +228,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_antigen
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -245,6 +247,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_pcr
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -263,6 +266,7 @@ CREATE TEMPORARY TABLE temp_covid_gene_expert
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
