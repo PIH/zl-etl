@@ -83,6 +83,32 @@ where e.voided = 0
                        @location_within, @location_out, @adm_location)
 group by o.encounter_id;
 
+-- provider: as provider(), the first non-voided encounter_provider (by id) whose provider has a name
+drop temporary table if exists temp_consult_provider;
+create temporary table temp_consult_provider
+(
+ encounter_id          int(11) primary key,
+ encounter_provider_id int(11),
+ provider_name         varchar(255)
+);
+insert into temp_consult_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join (select encounter_id from encounter where voided = 0 and encounter_type = @consult_type_id) de on de.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_consult_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+inner join (select person_id, min(person_name_id) as person_name_id from person_name
+            where voided = 0 and person_id in (select person_id from provider)
+            group by person_id) n on n.person_id = pv.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
 -- ---------------------------------------------------------------
 -- 2. Main table with explicit column types, filled in ONE pass
 --    (typed table => service sees int(11) for index_asc / index_desc)
@@ -130,7 +156,7 @@ select
  -- Visit Location ancestor of the encounter location
  coalesce(vl.location_name, el.site),
  @consult_type_name,
- provider(e.encounter_id),
+ pr.provider_name,
  CASE o.trauma_value_coded
       WHEN @yes THEN 1
       WHEN @no  THEN 0
@@ -148,6 +174,7 @@ left join locations           el on el.location_id  = e.location_id
 left join visit               v  on v.visit_id      = e.visit_id
 left join locations           vl on vl.location_id  = v.location_id
 left join temp_consult_obs    o  on o.encounter_id  = e.encounter_id
+left join temp_consult_provider pr on pr.encounter_id = e.encounter_id
 where e.voided = 0
   and e.encounter_type = @consult_type_id;
 
