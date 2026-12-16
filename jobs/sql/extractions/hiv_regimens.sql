@@ -78,6 +78,9 @@ inner join orders o2 on o2.order_id = o.previous_order_id
   and o2.voided = 0
 ;
 
+CREATE INDEX temp_HIV_regimens_order_id ON temp_HIV_regimens (order_id);
+CREATE INDEX temp_HIV_regimens_encounter_id ON temp_HIV_regimens (encounter_id);
+
 -- update stop date for expirations
 update temp_HIV_regimens t
 inner join orders o on o.order_id = t.order_id and o.auto_expire_date  and o.order_action = 'NEW'
@@ -88,7 +91,8 @@ where t.end_date is null
 -- encounter datetime
 update temp_HIV_regimens t
 inner join encounter e on e.encounter_id = t.encounter_id 
-set t.encounter_datetime = e.encounter_datetime, t.date_entered = e.date_created, t.user_entered = username(e.creator);
+left outer join users u on u.user_id = e.creator
+set t.encounter_datetime = e.encounter_datetime, t.date_entered = e.date_created, t.user_entered = ifnull(u.username, u.system_id);
 
 -- update drug info
 update temp_HIV_regimens t
@@ -147,8 +151,49 @@ inner join orders o on o.voided = 0 and o.previous_order_id = t.order_id and o.o
 set t.end_reasons = 'Revised order'
 where t.end_date is not null;
 
--- visit location
-update temp_HIV_regimens t set visit_location = location_name(hivEncounterLocationId(encounter_id));
+-- visit location: hivEncounterLocationId() inlined. The encounter's location, or for an encounter at the
+-- unknown location, the location of the HIV program enrollment open on the encounter date (else unknown)
+select location_id into @unknown_location from location l where uuid = '8d6c993e-c2cc-11de-8d13-0010c6dffd0f';
+select program_id into @hiv_program from program where uuid = 'b1cb1fc1-5190-4f7a-af08-48870975dafc';
+
+drop temporary table if exists temp_regimen_enc_location;
+create temporary table temp_regimen_enc_location
+(encounter_id int primary key, patient_id int, encounter_date date, location_id int, patient_program_id int);
+insert into temp_regimen_enc_location (encounter_id, patient_id, encounter_date, location_id)
+select e.encounter_id, e.patient_id, date(e.encounter_datetime), e.location_id
+from encounter e
+inner join (select distinct encounter_id from temp_HIV_regimens) t on t.encounter_id = e.encounter_id;
+
+drop temporary table if exists temp_regimen_enc_programs;
+create temporary table temp_regimen_enc_programs
+(encounter_id int, patient_program_id int, date_enrolled datetime, date_created datetime,
+ index (encounter_id, date_enrolled, date_created, patient_program_id));
+insert into temp_regimen_enc_programs (encounter_id, patient_program_id, date_enrolled, date_created)
+select l.encounter_id, pp.patient_program_id, pp.date_enrolled, pp.date_created
+from temp_regimen_enc_location l
+inner join patient_program pp on pp.patient_id = l.patient_id
+  and pp.program_id = @hiv_program
+  and pp.date_enrolled <= l.encounter_date
+  and (l.encounter_date <= pp.date_completed or pp.date_completed is null)
+  and pp.voided = 0
+where l.location_id = @unknown_location;
+
+update temp_regimen_enc_location l
+set l.patient_program_id =
+    (select p.patient_program_id from temp_regimen_enc_programs p
+     where p.encounter_id = l.encounter_id
+     order by p.date_enrolled desc, p.date_created desc, p.patient_program_id desc limit 1)
+where l.location_id = @unknown_location;
+
+update temp_regimen_enc_location l
+left outer join patient_program pp on pp.patient_program_id = l.patient_program_id
+set l.location_id = ifnull(pp.location_id, @unknown_location)
+where l.location_id = @unknown_location;
+
+update temp_HIV_regimens t
+inner join temp_regimen_enc_location l on l.encounter_id = t.encounter_id
+inner join location loc on loc.location_id = l.location_id
+set t.visit_location = loc.name;
 
 -- drug category
 update temp_HIV_regimens 
@@ -167,32 +212,21 @@ update temp_HIV_regimens t
 set ptme_or_prophylaxis =
   CASE WHEN drug_category in ('PMTCT','Prophylaxis') THEN '1' else '0' END;
   
--- art start date
-update temp_HIV_regimens 
-set art_start_date = date(OrderReasonStartDate(patient_id, 'CIEL','138405'));
+-- art start date: the patient's first HIV order (OrderReasonStartDate(patient_id, 'CIEL','138405')), one grouped pass
+drop temporary table if exists temp_regimen_art_start;
+create temporary table temp_regimen_art_start (patient_id int primary key, art_start_date datetime);
+insert into temp_regimen_art_start (patient_id, art_start_date)
+select o.patient_id, min(ifnull(o.scheduled_date, o.date_activated))
+from orders o
+inner join (select distinct patient_id from temp_HIV_regimens) t on t.patient_id = o.patient_id
+where o.order_reason = @HIV
+and o.voided = 0
+group by o.patient_id;
+
+update temp_HIV_regimens t
+inner join temp_regimen_art_start a on a.patient_id = t.patient_id
+set t.art_start_date = date(a.art_start_date);
   
--- INH start, end dates
--- The following 3 statements update the temp table with INH start dates and completion dates.
--- the primary course, or if there is no data about which course it is, the first course is used 
-drop temporary table if exists temp_inh_orders;
-create temporary table temp_inh_orders 
-select DISTINCT t.patient_id, o.obs_id, o.value_coded, os.order_id ,os.date_activated , os.date_stopped from patient t
-inner join orders os on os.voided =0 and os.concept_id = concept_from_mapping('CIEL','78280') and os.patient_id = t.patient_id 
-inner join encounter e on e.encounter_id = os.encounter_id and e.voided = 0
-left outer join obs o on o.encounter_id  = e.encounter_id and o.voided = 0 and o.concept_id = concept_from_mapping('PIH','13786')
-;
-
--- choose the earliest INH order, not including those tagged as the secondary course
-drop temporary table if exists temp_inh_orders2;
-create temporary table temp_inh_orders2 
-select * from (
-	select * from temp_inh_orders t2
-	where t2.value_coded is null or t2.value_coded  <> concept_from_mapping('PIH','7535')
-	order by t2.date_activated , t2.date_stopped 
-) t
-group by patient_id  
-;
-
 -- indexes by patient/category
 -- The ascending/descending indexes are calculated ordering on start date
 -- new temp tables are used to build them and then joined into the main temp table. 
@@ -322,11 +356,18 @@ inner join dup_HIV_regimens d on d.patient_id = t.patient_id and d.drug_category
 set t.regimen_line_original = d.art_treatment_line
 where t.index_descending_category = 1 and t.drug_category = 'ART';
 
+-- emr ids once per patient
+drop temporary table if exists temp_emrids;
+create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
+insert into temp_emrids (patient_id)
+select distinct patient_id from temp_HIV_regimens;
+update temp_emrids set emr_id = zlemr(patient_id);
+
 -- select output
 select
 order_id,    
 previous_order_id,
-zlemr(patient_id),
+(select e.emr_id from temp_emrids e where e.patient_id = temp_HIV_regimens.patient_id) as `zlemr(patient_id)`,
 order_action,
 concat(@partition,'-',encounter_id),
 encounter_datetime,
