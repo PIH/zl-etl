@@ -379,7 +379,29 @@ drop temporary table if exists temp_emrids;
 create temporary table temp_emrids (patient_id int primary key, emr_id varchar(50));
 insert into temp_emrids (patient_id)
 select distinct patient_id from temp_HIV_regimens;
-update temp_emrids set emr_id = zlemr(patient_id);
+
+-- zlemr() inlined: the patients' ZL EMR IDs copied once, picked per patient
+drop temporary table if exists temp_regimen_identifiers;
+create temporary table temp_regimen_identifiers
+(patient_id            int,
+ preferred             tinyint,
+ date_created          datetime,
+ patient_identifier_id int,
+ identifier            varchar(50),
+ index temp_regimen_identifiers_p (patient_id, preferred, date_created, patient_identifier_id));
+insert into temp_regimen_identifiers (patient_id, preferred, date_created, patient_identifier_id, identifier)
+select i.patient_id, i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+from patient_identifier i
+inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
+inner join temp_emrids e on e.patient_id = i.patient_id
+where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
+  and i.voided = 0;
+
+update temp_emrids e
+set e.emr_id =
+      (select i.identifier from temp_regimen_identifiers i
+        where i.patient_id = e.patient_id
+        order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- select output
 select
