@@ -142,6 +142,8 @@ SET tt.ncd_status = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
+	AND ps.voided = 0
+	AND pp.voided = 0
 	ORDER BY ps.start_date DESC , concept_name(pws.concept_id , 'en')   ASC, ps.patient_state_id DESC
 	LIMIT 1
 )
@@ -155,6 +157,8 @@ SET tt.ncd_status_date = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
+	AND ps.voided = 0
+	AND pp.voided = 0
 	ORDER BY ps.start_date  DESC, ps.patient_state_id DESC
 	LIMIT 1
 ) 
