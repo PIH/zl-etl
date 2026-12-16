@@ -787,11 +787,11 @@ set t.avpu = i.ret;
 
 -- other
 -- UPDATE temp_covid_visit SET other_findings = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163042');
-set @c_ciel_163042 = concept_from_mapping('CIEL','163042');
+set @c_ciel_163045 = concept_from_mapping('CIEL','163045');
 update temp_covid_visit t 
-inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = @c_ciel_163042
+inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = @c_ciel_163045
 inner join temp_covid_obs o on o.obs_id = l.obs_id
-set t.other_findings = o.value_text
+set t.heent_findings = o.value_text
 ;
 
 -- Awake
@@ -1346,7 +1346,7 @@ SELECT
         IF(pain_response = '1', 1, NULL)             pain_response,
         IF(voice_response = '1', 1, NULL)            voice_response,
         IF(unresponsive = '1', 1, NULL)              unresponsive,
-        IF(other_findings IS NULL, NULL, 1)            other_findings,
+        IF(other_findings like "%Yes%", 1, NULL)            other_findings,
         IF(dexamethasone = '1', 1, NULL)             dexamethasone,
         IF(remdesivir = '1', 1, NULL)                remdesivir,
         IF(lpv_r = '1', 1, NULL)                     lpv_r,
