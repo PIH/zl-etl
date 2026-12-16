@@ -89,8 +89,9 @@ set art_start_date =
 	and o.order_reason = concept_from_mapping('PIH','11197'));
 
 -- active on art
+set @c_pih_11197 = concept_from_mapping('PIH','11197');
 update temp_eid t
-inner join orders o on o.patient_id = t.patient_id  and o.order_reason = concept_from_mapping('PIH','11197')
+inner join orders o on o.patient_id = t.patient_id  and o.order_reason = @c_pih_11197
 	and o.voided = 0
 	and ifnull(o.scheduled_date, o.date_activated) <= NOW()
 	and (ifnull(o.date_stopped, o.auto_expire_date) is null 
