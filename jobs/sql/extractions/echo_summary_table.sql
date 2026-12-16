@@ -82,14 +82,11 @@ INSERT INTO echo_summary_table (patient_id, emrid, age, sex, department, commune
 SELECT p.patient_id,emr_id ,
              age_at_enc(patient_id,latestEnc(patient_id , @encounter_type_name,null)), 
              gender(patient_id),
-             pa.state_province,
-             pa.city_village,
-             pa.address1,pa.address3,
+             person_address_state_province(p.patient_id),
+             person_address_city_village(p.patient_id),
+             person_address_one(p.patient_id),person_address_three(p.patient_id),
              CASE WHEN answerEverExists(p.patient_id,'PIH','3064','PIH','3468',null)=1 THEN TRUE ELSE FALSE END AS heart_failure
 FROM patient_list p
-INNER JOIN (SELECT person_id, state_province, city_village, address1, address3 
-						FROM person_address
-						GROUP BY person_id) pa ON p.patient_id=pa.person_id 
 WHERE latestEnc(patient_id , @encounter_type_name,null) IS NOT NULL;
 
 -- ############ Most recent encounter 1,2, and total encounters ##############################
