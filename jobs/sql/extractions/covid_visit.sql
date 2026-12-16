@@ -934,7 +934,7 @@ set @c_ciel_163206 = concept_from_mapping('CIEL','163206');
 update temp_covid_visit t 
 inner join temp_covid_latest_obs l on l.encounter_id = t.encounter_id and l.concept_id = @c_ciel_163206
 inner join temp_covid_obs o on o.obs_id = l.obs_id
-set t.analgesic_specified = o.value_numeric
+set t.analgesic_specified = o.value_text
 ;
 
 -- oxygen
