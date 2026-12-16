@@ -133,8 +133,20 @@ and e.encounter_type = @mhEncounterTypeId
 and (DATE(encounter_datetime) >=  date(@startDate) or @startDate is null)
 and (DATE(encounter_datetime) <=  date(@endDate) or @endDate is null);
 
-update temp_mh_encounters set user_entered= person_name_of_user(creator);
+create index temp_mh_encounters_ei on temp_mh_encounters(encounter_id);
+create index temp_mh_encounters_pi on temp_mh_encounters(patient_id);
 create index temp_mh_encounters_li on temp_mh_encounters(location_id);
+
+-- user_entered once per user
+drop temporary table if exists temp_mh_users;
+create temporary table temp_mh_users (creator int primary key, creator_name text);
+insert into temp_mh_users(creator) select distinct creator from temp_mh_encounters where creator is not null;
+update temp_mh_users set creator_name = person_name_of_user(creator);
+
+update temp_mh_encounters t
+inner join temp_mh_users u on u.creator = t.creator
+set t.user_entered = u.creator_name;
+
 -- Sets encounter_location from the encounter's location.
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 update temp_mh_encounters t
@@ -142,8 +154,31 @@ inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
 
-update temp_mh_encounters set provider = provider(encounter_id);
-update temp_mh_encounters set age_at_enc = age_at_enc(patient_id, encounter_id);
+-- provider: the first non-voided encounter provider (by encounter_provider_id) that has a non-voided name
+drop temporary table if exists temp_mh_provider;
+create temporary table temp_mh_provider (encounter_id int primary key, encounter_provider_id int, provider_name text);
+insert into temp_mh_provider(encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join temp_mh_encounters t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_mh_provider t
+inner join encounter_provider ep on ep.encounter_provider_id = t.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set t.provider_name = (select concat(pn.given_name, ' ', pn.family_name) from person_name pn
+    where pn.person_id = pv.person_id and pn.voided = 0 order by pn.person_name_id limit 1);
+
+update temp_mh_encounters t
+inner join temp_mh_provider p on p.encounter_id = t.encounter_id
+set t.provider = p.provider_name;
+
+update temp_mh_encounters t
+inner join person p on p.person_id = t.patient_id
+set t.age_at_enc = TIMESTAMPDIFF(YEAR, p.birthdate, t.encounter_datetime);
 
 -- patient-level information  ------------------------------
 
@@ -171,15 +206,41 @@ create index temp_mh_patient_pi on temp_mh_patient(patient_id);
 
 update temp_mh_patient set emr_id = zlemr(patient_id);
 update temp_mh_patient set dossier_id = dosid(patient_id);
-update temp_mh_patient set loc_registered = loc_registered(patient_id);
 update temp_mh_patient set unknown_patient = unknown_patient(patient_id);
-update temp_mh_patient set gender = gender(patient_id);
+
+-- loc_registered: location of the first (lowest encounter_id) registration encounter
+set @reg_enc_type = (select encounter_type_id from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6');
+drop temporary table if exists temp_mh_reg_encounter;
+create temporary table temp_mh_reg_encounter (patient_id int primary key, encounter_id int);
+insert into temp_mh_reg_encounter(patient_id, encounter_id)
+select e.patient_id, min(e.encounter_id) from encounter e
+where e.encounter_type = @reg_enc_type and e.voided = 0
+and e.patient_id in (select patient_id from temp_mh_encounters)
+group by e.patient_id;
 
 update temp_mh_patient t
-inner join person_address a on a.person_address_id =
+inner join temp_mh_reg_encounter r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+inner join location l on l.location_id = e.location_id
+set t.loc_registered = l.name;
+
+update temp_mh_patient t
+inner join person p on p.person_id = t.patient_id and p.voided = 0
+set t.gender = p.gender;
+
+-- the preferred, then latest, address of each patient
+drop temporary table if exists temp_mh_patient_address;
+create temporary table temp_mh_patient_address (patient_id int primary key, person_address_id int);
+insert into temp_mh_patient_address(patient_id, person_address_id)
+select t.patient_id,
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
 	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
+from temp_mh_patient t;
+
+update temp_mh_patient t
+inner join temp_mh_patient_address pa on pa.patient_id = t.patient_id
+inner join person_address a on a.person_address_id = pa.person_address_id
 set 	t.department = a.state_province,
 	t.commune = a.city_village,
 	t.section = a.address3,
@@ -262,20 +323,29 @@ SET consultation_method = obs_value_coded_list_from_temp_using_concept_id(encoun
 UPDATE temp_mh_encounters
 SET chief_complaint = obs_value_text_from_temp_using_concept_id(encounter_id, @cid_10137);
 
-update temp_mh_encounters set new_patient =value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH','14986',0));
+-- yes/no answers of the latest entered obs (as value_coded_as_boolean(obs_id_from_temp(...)) did, reading temp_obs)
+SET @c_pih_yes = concept_from_mapping('PIH','YES');
+SET @c_pih_no = concept_from_mapping('PIH','NO');
 
-UPDATE temp_mh_encounters
-SET chw_for_mental_health = value_coded_as_boolean(obs_id_from_temp_using_concept_id(encounter_id, @cid_14991, 0));
+UPDATE temp_mh_encounters t
+SET new_patient = (select case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end from temp_obs o
+    where o.encounter_id = t.encounter_id and o.concept_id = @cid_14986 and o.voided = 0
+    order by o.date_created desc, o.obs_id desc limit 1);
 
-UPDATE temp_mh_encounters
-SET patient_relapse = value_coded_as_boolean(obs_id_from_temp_using_concept_id(encounter_id, @cid_13724, 0));
+UPDATE temp_mh_encounters t
+SET chw_for_mental_health = (select case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end from temp_obs o
+    where o.encounter_id = t.encounter_id and o.concept_id = @cid_14991 and o.voided = 0
+    order by o.date_created desc, o.obs_id desc limit 1);
 
--- duplicate kept from your original list
-UPDATE temp_mh_encounters
-SET patient_relapse = value_coded_as_boolean(obs_id_from_temp_using_concept_id(encounter_id, @cid_13724, 0));
+UPDATE temp_mh_encounters t
+SET patient_relapse = (select case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end from temp_obs o
+    where o.encounter_id = t.encounter_id and o.concept_id = @cid_13724 and o.voided = 0
+    order by o.date_created desc, o.obs_id desc limit 1);
 
-UPDATE temp_mh_encounters
-SET hospitalized_since_last_visit = value_coded_as_boolean(obs_id_from_temp_using_concept_id(encounter_id, @cid_1715, 0));
+UPDATE temp_mh_encounters t
+SET hospitalized_since_last_visit = (select case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end from temp_obs o
+    where o.encounter_id = t.encounter_id and o.concept_id = @cid_1715 and o.voided = 0
+    order by o.date_created desc, o.obs_id desc limit 1);
 
 UPDATE temp_mh_encounters
 SET reason_for_hospitalization = obs_value_text_from_temp_using_concept_id(encounter_id, @cid_11065);
