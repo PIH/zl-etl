@@ -3,6 +3,8 @@ SET @congestive_heart_failure_exacerbation = CONCEPT_FROM_MAPPING('PIH', 9444);
 SET @left_heart_failure = CONCEPT_FROM_MAPPING('PIH', 12645);
 SET @heart_failure = CONCEPT_FROM_MAPPING('PIH', 3468);
 SET @rheumatic_heart_disease = CONCEPT_FROM_MAPPING('PIH', 221);
+SET @c_pih_3064 = CONCEPT_FROM_MAPPING('PIH', 3064); -- diagnosis
+SET @c_pih_10529 = CONCEPT_FROM_MAPPING('PIH', 10529); -- NCD type on the NCD forms
 SET @ncd_initial_consult = (SELECT encounter_type_id FROM encounter_type e WHERE e.name="NCD Initial Consult" AND retired = 0);
 SET @ncd_followup_consult = (SELECT encounter_type_id FROM encounter_type e WHERE e.name="NCD Followup Consult" AND retired = 0);
 SET @ncd_program = (SELECT program_id FROM program p WHERE p.name = "NCD");
@@ -28,7 +30,7 @@ encounter_id,
 obs_datetime,
 value_coded 
 FROM obs o 
-WHERE -- concept_id = concept_from_mapping('PIH','DIAGNOSIS') AND 
+WHERE concept_id IN (@c_pih_3064, @c_pih_10529) AND 
 value_coded IN (
 @isolated_right_heart_failure, 
 @congestive_heart_failure_exacerbation, 
