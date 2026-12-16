@@ -225,6 +225,7 @@ inner join (select o2.person_id, max(o2.obs_id) as obs_id
             from obs o2
             inner join temp_reg_encounters t on o2.encounter_id =  t.encounter_id
             where o2.concept_id  = @civilStatus
+            and o2.voided = 0
             group by o2.person_id) l on l.obs_id = o.obs_id;
 
 create index tco_p on temp_cs_obs(person_id);
