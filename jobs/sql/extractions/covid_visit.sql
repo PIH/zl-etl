@@ -140,6 +140,9 @@ CREATE TEMPORARY TABLE temp_covid_visit
    index_desc INT
 );
 
+SET @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+SET @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
+
 -- insert into temp_covid_visit
 INSERT INTO temp_covid_visit
 (
@@ -152,18 +155,19 @@ INSERT INTO temp_covid_visit
     user_entered
 )
 SELECT
-	encounter_id,
-	encounter_type,
-	patient_id,
-	DATE(encounter_datetime),
-	ENCOUNTER_LOCATION_NAME(encounter_id),
-    date_created,
-    creator
+	e.encounter_id,
+	e.encounter_type,
+	e.patient_id,
+	DATE(e.encounter_datetime),
+	l.name,
+    e.date_created,
+    e.creator
 FROM
-	encounter
+	encounter e
+LEFT OUTER JOIN location l ON l.location_id = e.location_id
 WHERE
-	voided = 0
-	AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'))
+	e.voided = 0
+	AND e.encounter_type IN (@et_covid_admission, @et_covid_progress)
 ;
 
 DROP TEMPORARY TABLE IF EXISTS temp_covid_obs;
@@ -218,6 +222,8 @@ UPDATE temp_covid_visit tc
 INNER JOIN encounter e ON e.encounter_id = tc.encounter_id
 INNER JOIN locations l ON l.location_id = e.location_id
 SET tc.site = l.site;
+
+CREATE INDEX temp_covid_visit_vi ON temp_covid_visit(visit_id);
 
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
@@ -382,16 +388,6 @@ inner join temp_covid_obs o on o.encounter_id = t.encounter_id
 	and o.concept_id = @c_ciel_1728
 	and o.value_coded = @c_ciel_135588
 set loss_of_taste = if(o.concept_id is null, null,'1' );
-
--- loss of sense of smell
--- UPDATE temp_covid_visit SET sense_of_smell_loss = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '1728', 'CIEL', '135589');
-set @c_ciel_1728 = concept_from_mapping('CIEL','1728');
-set @c_ciel_135589 = concept_from_mapping('CIEL','135589');
-update temp_covid_visit t
-inner join temp_covid_obs o on o.encounter_id = t.encounter_id 
-	and o.concept_id = @c_ciel_1728
-	and o.value_coded = @c_ciel_135589
-set sense_of_smell_loss = if(o.concept_id is null, null,'1' );
 
 -- loss of sense of smell
 -- UPDATE temp_covid_visit SET sense_of_smell_loss = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '1728', 'CIEL', '135589');
@@ -1314,9 +1310,15 @@ FROM (SELECT
 create index temp_index_asc_ei on temp_index_asc(encounter_id);
 create index temp_index_desc_ei on temp_index_desc(encounter_id);
 */
+-- EMR ids once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_covid_visit_emrids;
+CREATE TEMPORARY TABLE temp_covid_visit_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_covid_visit_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_covid_visit;
+UPDATE temp_covid_visit_emrids SET emr_id = zlemr(patient_id);
+
 #### Final query
 SELECT
-        zlemr(tcv.patient_id) emr_id,
+        ids.emr_id emr_id,
 	concat(@partition,'-',tcv.encounter_id),
         encounter_date,
         location,
@@ -1436,6 +1438,7 @@ SELECT
         index_asc,
         index_desc
 FROM temp_covid_visit tcv
+INNER JOIN temp_covid_visit_emrids ids ON ids.patient_id = tcv.patient_id
 -- index ascending
 -- LEFT JOIN temp_index_asc on tcv.encounter_id = temp_index_asc.encounter_id
 -- index descending
