@@ -97,13 +97,20 @@ SET t.emr_id = i.emr_id,
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
 -- The latest attribute (highest person_attribute_id) if there is more than one.
-update all_mh_patients t
-inner join (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
+-- The health center values are copied first, so the location join only compares health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_mh_health_center;
+create temporary table temp_mh_health_center (person_id int primary key, value varchar(255))
+select pa.person_id, pa.value
+from (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
     where voided = 0
     and person_attribute_type_id = @healthCenterAttr
-    group by person_id) lpa on lpa.person_id = t.patient_id
-inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id
-inner join location l on l.location_id = pa.value
+    group by person_id) lpa -- the latest attribute (P10)
+inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id;
+
+update all_mh_patients t
+inner join temp_mh_health_center h on h.person_id = t.patient_id
+inner join location l on l.location_id = h.value
 set t.health_center = l.name,
     t.site = l.name;
 
