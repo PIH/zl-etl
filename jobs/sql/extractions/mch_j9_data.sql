@@ -242,9 +242,12 @@ set p.marital_status = concept_name(
      where o.person_id = p.patient_id and o.concept_id = @ms_id
      order by o.obs_datetime desc, o.obs_id desc limit 1), @locale);
 
--- BUG kept from the original so outputs match: religion was always NULL
--- (its update targeted temp_j9 instead of temp_j9_patients).
--- To fix, set it as marital status is set, using @r_id.
+-- religion: the latest obs on a registration encounter, as marital status
+update temp_j9_patients p
+set p.religion = concept_name(
+    (select o.value_coded from temp_j9_reg_obs o
+     where o.person_id = p.patient_id and o.concept_id = @r_id
+     order by o.obs_datetime desc, o.obs_id desc limit 1), @locale);
 
 update temp_j9 t
 inner join temp_j9_patients p on p.patient_id = t.patient_id
