@@ -915,7 +915,7 @@ SELECT
                     WHERE
                         concept_id = @visit_diagnosis_concept_id
 AND voided = 0
-                    AND encounter_id IN (SELECT encounter_id temp_obgyn_visit);
+                    AND encounter_id IN (SELECT encounter_id FROM temp_obgyn_visit);
 
 -- return only mch primary diagnosis
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_obs_group_id;
