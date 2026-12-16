@@ -844,12 +844,10 @@ set t.diagnosis_10_confirmed = concept_name(tdd.value_coded,@locale)
 ;
 set @c_pih_7537 = concept_from_mapping('PIH','7537');
 set @c_pih_7534 = concept_from_mapping('PIH','7534');
-set @c_pih_yes = concept_from_mapping('PIH','YES');
-set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_10_obs_group_id and l.concept_id =  @c_pih_7537
 inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
-set t.diagnosis_10_primary = if(value_coded = @c_pih_7534,concept_name(@c_pih_yes,@locale), concept_name(@c_pih_no,@locale))
+set t.diagnosis_10_primary = if(value_coded = @c_pih_7534,1, 0)
 ;
 
 -- select final output
