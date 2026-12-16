@@ -76,6 +76,7 @@ inner join orders o2 on o2.order_id = o.previous_order_id
   and o2.order_reason in (@HIV, @pmtct, @prophylaxis, @sti, @tb,@tb_prophylaxis)
   and o2.order_action in ('NEW')
   and o2.voided = 0
+where o.voided = 0
 ;
 
 CREATE INDEX temp_HIV_regimens_order_id ON temp_HIV_regimens (order_id);
