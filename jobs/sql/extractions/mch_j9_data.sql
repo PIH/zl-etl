@@ -182,10 +182,13 @@ select p.patient_id,
            where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @ms_id
            order by o.obs_datetime desc, o.obs_id desc limit 1),
          @locale),
-       -- BUG kept from the original so outputs match: religion was always NULL
-       -- (its update targeted temp_j9 instead of temp_j9_patients).
-       -- To fix, replace NULL with the same expression as marital status, using @r_id.
-       NULL
+       concept_name(
+         (select o.value_coded from obs o
+           inner join encounter e on e.encounter_id = o.encounter_id
+                  and e.encounter_type = @reg_enc_id and e.voided = 0
+           where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @r_id
+           order by o.obs_datetime desc, o.obs_id desc limit 1),
+         @locale)
 from (select distinct patient_id from temp_j9) p
 left join person pe on pe.person_id = p.patient_id
 left join person_address a on a.person_address_id =
