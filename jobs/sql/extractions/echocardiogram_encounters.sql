@@ -78,7 +78,25 @@ set @primary_id_type_uuid = metadata_uuid('org.openmrs.module.emrapi', 'emr.prim
 drop temporary table if exists temp_echo_patient;
 create temporary table temp_echo_patient (patient_id int primary key, emrid varchar(50), dossierid varchar(50));
 insert into temp_echo_patient(patient_id) select distinct patient_id from temp_echo;
-update temp_echo_patient set emrid = patient_identifier(patient_id, @primary_id_type_uuid), dossierid = dosid(patient_id);
+-- candidate primary and dossier identifiers, picked per patient in patient_identifier()'s and dosid()'s orders
+drop temporary table if exists temp_echo_pids;
+create temporary table temp_echo_pids
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id,
+	i.identifier_type in (select patient_identifier_type_id from patient_identifier_type where name = @primary_id_type_uuid or uuid = @primary_id_type_uuid) as is_primary,
+	i.identifier_type in (select patient_identifier_type_id from patient_identifier_type where uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566') as is_dosid
+from patient_identifier i
+where i.voided = 0
+and i.identifier_type in (select patient_identifier_type_id from patient_identifier_type
+	where name = @primary_id_type_uuid or uuid in (@primary_id_type_uuid, 'e66645eb-03a8-4991-b4ce-e87318e37566'))
+and i.patient_id in (select patient_id from temp_echo_patient);
+create index temp_echo_pids_pi on temp_echo_pids(patient_id);
+
+update temp_echo_patient t
+set t.emrid = (select i.identifier from temp_echo_pids i where i.patient_id = t.patient_id and i.is_primary
+	order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_echo_patient t
+set t.dossierid = (select i.identifier from temp_echo_pids i where i.patient_id = t.patient_id and i.is_dosid
+	order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
 
 update temp_echo t
 inner join temp_echo_patient p on p.patient_id = t.patient_id

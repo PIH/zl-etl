@@ -70,7 +70,17 @@ create index all_mh_medications_ogi on all_mh_medications(obs_group_id);
 DROP TEMPORARY TABLE IF EXISTS temp_mh_med_emrids;
 CREATE TEMPORARY TABLE temp_mh_med_emrids (patient_id int primary key, emr_id varchar(50));
 INSERT INTO temp_mh_med_emrids(patient_id) SELECT DISTINCT patient_id FROM all_mh_medications;
-UPDATE temp_mh_med_emrids SET emr_id = zlemr(patient_id);
+-- candidate identifiers, picked per patient in patient_identifier()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_pids;
+CREATE TEMPORARY TABLE temp_mh_med_pids
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+WHERE i.voided = 0
+AND i.identifier_type IN (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE name = 'ZL EMR ID' OR uuid = 'ZL EMR ID')
+AND i.patient_id IN (SELECT patient_id FROM temp_mh_med_emrids);
+CREATE INDEX temp_mh_med_pids_pi ON temp_mh_med_pids(patient_id);
+UPDATE temp_mh_med_emrids t SET t.emr_id = (SELECT i.identifier FROM temp_mh_med_pids i WHERE i.patient_id = t.patient_id
+    ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 UPDATE all_mh_medications t
 INNER JOIN temp_mh_med_emrids i ON i.patient_id = t.patient_id
@@ -80,7 +90,17 @@ SET t.emr_id = i.emr_id;
 DROP TEMPORARY TABLE IF EXISTS temp_mh_med_users;
 CREATE TEMPORARY TABLE temp_mh_med_users (creator int primary key, creator_name text);
 INSERT INTO temp_mh_med_users(creator) SELECT DISTINCT creator FROM all_mh_medications WHERE creator IS NOT NULL;
-UPDATE temp_mh_med_users SET creator_name = person_name_of_user(creator);
+-- candidate names of these users, picked per user in person_name_of_user()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_user_names;
+CREATE TEMPORARY TABLE temp_mh_med_user_names
+SELECT u.user_id, pn.given_name, pn.family_name, pn.preferred, pn.date_created, pn.person_name_id
+FROM users u
+INNER JOIN person_name pn ON pn.person_id = u.person_id
+WHERE pn.voided = 0
+AND u.user_id IN (SELECT creator FROM temp_mh_med_users);
+CREATE INDEX temp_mh_med_user_names_ui ON temp_mh_med_user_names(user_id);
+UPDATE temp_mh_med_users t SET t.creator_name = (SELECT CONCAT(n.given_name, ' ', n.family_name) FROM temp_mh_med_user_names n WHERE n.user_id = t.creator
+    ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1);
 
 UPDATE all_mh_medications t
 INNER JOIN temp_mh_med_users u ON u.creator = t.creator

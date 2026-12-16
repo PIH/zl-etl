@@ -62,12 +62,31 @@ DROP TEMPORARY TABLE IF EXISTS temp_mh_patient_ids;
 CREATE TEMPORARY TABLE temp_mh_patient_ids (patient_id int primary key, emr_id varchar(50), town varchar(500));
 INSERT INTO temp_mh_patient_ids(patient_id) SELECT DISTINCT patient_id FROM all_mh_patients;
 
+-- candidate identifiers, picked per patient in patient_identifier()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_mh_pids;
+CREATE TEMPORARY TABLE temp_mh_pids
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+WHERE i.voided = 0
+AND i.identifier_type IN (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE name = 'ZL EMR ID' OR uuid = 'ZL EMR ID')
+AND i.patient_id IN (SELECT patient_id FROM temp_mh_patient_ids);
+CREATE INDEX temp_mh_pids_pi ON temp_mh_pids(patient_id);
+
+-- candidate addresses, picked per patient: preferred, then latest
+DROP TEMPORARY TABLE IF EXISTS temp_mh_address_cand;
+CREATE TEMPORARY TABLE temp_mh_address_cand
+SELECT pa.person_id, pa.city_village, pa.preferred, pa.date_created, pa.person_address_id
+FROM person_address pa
+WHERE pa.voided = 0
+AND pa.person_id IN (SELECT patient_id FROM temp_mh_patient_ids);
+CREATE INDEX temp_mh_address_cand_pi ON temp_mh_address_cand(person_id);
+
 UPDATE temp_mh_patient_ids tgt
-SET emr_id = zlemr(patient_id),
+SET emr_id = (SELECT i.identifier FROM temp_mh_pids i WHERE i.patient_id = tgt.patient_id
+    ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1),
 	town=(
 	SELECT IFNULL(city_village,'')
-	FROM person_address pa WHERE pa.person_id=tgt.patient_id
-	and pa.voided = 0 
+	FROM temp_mh_address_cand pa WHERE pa.person_id=tgt.patient_id
 	order by preferred desc, date_created desc, pa.person_address_id desc limit 1
 );
 

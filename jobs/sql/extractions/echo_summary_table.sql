@@ -93,15 +93,32 @@ SET l.encounter_datetime = e.encounter_datetime;
 INSERT INTO patient_list(patient_id)
 SELECT l.patient_id FROM temp_echo_latest l
 INNER JOIN patient p ON p.patient_id = l.patient_id AND p.voided = 0;
-UPDATE patient_list SET emr_id = zlemr(patient_id);
+-- candidate identifiers, picked per patient in patient_identifier()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_echo_pids;
+CREATE TEMPORARY TABLE temp_echo_pids
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+WHERE i.voided = 0
+AND i.identifier_type IN (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE name = 'ZL EMR ID' OR uuid = 'ZL EMR ID')
+AND i.patient_id IN (SELECT patient_id FROM patient_list);
+CREATE INDEX temp_echo_pids_pi ON temp_echo_pids(patient_id);
+UPDATE patient_list p SET p.emr_id = (SELECT i.identifier FROM temp_echo_pids i WHERE i.patient_id = p.patient_id
+    ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
--- the preferred, then latest, non-voided address of each patient
+-- the preferred, then latest, non-voided address of each patient, picked from a copy of their addresses
+DROP TEMPORARY TABLE IF EXISTS temp_echo_address_cand;
+CREATE TEMPORARY TABLE temp_echo_address_cand
+SELECT a.person_id, a.person_address_id, a.preferred, a.date_created
+FROM person_address a
+WHERE a.voided = 0
+AND a.person_id IN (SELECT patient_id FROM patient_list);
+CREATE INDEX temp_echo_address_cand_pi ON temp_echo_address_cand(person_id);
 DROP TEMPORARY TABLE IF EXISTS temp_echo_address;
 CREATE TEMPORARY TABLE temp_echo_address (patient_id int primary key, person_address_id int);
 INSERT INTO temp_echo_address(patient_id, person_address_id)
 SELECT p.patient_id,
-	(SELECT a.person_address_id FROM person_address a
-	WHERE a.person_id = p.patient_id AND a.voided = 0
+	(SELECT a.person_address_id FROM temp_echo_address_cand a
+	WHERE a.person_id = p.patient_id
 	ORDER BY a.preferred DESC, a.date_created DESC, a.person_address_id DESC LIMIT 1)
 FROM patient_list p;
 

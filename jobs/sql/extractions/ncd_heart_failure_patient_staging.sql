@@ -71,12 +71,23 @@ deceased BOOLEAN
 );
 
 INSERT INTO temp_ncd_heart_failure (
-patient_id,
-emr_id
+patient_id
 )
 SELECT 
-DISTINCT(patient_id), zlemr(patient_id) 
+DISTINCT(patient_id)
 FROM temp_ncd_heart_failure_stage; 
+
+-- candidate identifiers, picked per patient in patient_identifier()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_ncd_hf_pids;
+CREATE TEMPORARY TABLE temp_ncd_hf_pids
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+WHERE i.voided = 0
+AND i.identifier_type IN (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE name = 'ZL EMR ID' OR uuid = 'ZL EMR ID')
+AND i.patient_id IN (SELECT patient_id FROM temp_ncd_heart_failure_stage);
+CREATE INDEX temp_ncd_hf_pids_pi ON temp_ncd_hf_pids(patient_id);
+UPDATE temp_ncd_heart_failure t SET t.emr_id = (SELECT i.identifier FROM temp_ncd_hf_pids i WHERE i.patient_id = t.patient_id
+    ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 
 -- index

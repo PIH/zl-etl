@@ -68,13 +68,20 @@ INNER JOIN person p ON p.person_id = tt.patient_id
 SET tt.birthdate = p.birthdate,
 tt.sex = if(p.voided = 0, p.gender, null);
 
--- the preferred, then latest, address of each patient, picked once
+-- the preferred, then latest, address of each patient, picked once from a copy of their addresses
+drop temporary table if exists temp_ncd_address_cand;
+create temporary table temp_ncd_address_cand
+select a.person_id, a.person_address_id, a.preferred, a.date_created
+from person_address a
+where a.voided = 0
+and a.person_id in (select patient_id from ncd_patient_table);
+create index temp_ncd_address_cand_pi on temp_ncd_address_cand(person_id);
 drop temporary table if exists temp_ncd_address;
 create temporary table temp_ncd_address (patient_id int primary key, person_address_id int);
 insert into temp_ncd_address(patient_id, person_address_id)
 select tt.patient_id,
-	(select a.person_address_id from person_address a
-	where a.voided = 0 and a.person_id = tt.patient_id
+	(select a.person_address_id from temp_ncd_address_cand a
+	where a.person_id = tt.patient_id
 	order by a.preferred desc, a.date_created desc, a.person_address_id desc limit 1)
 from ncd_patient_table tt;
 
@@ -405,8 +412,20 @@ SET  tt.cardiomyopathy =(
            );
           
           
+-- candidate identifiers, picked per patient in patient_identifier()'s order
+DROP TEMPORARY TABLE IF EXISTS temp_ncd_pids;
+CREATE TEMPORARY TABLE temp_ncd_pids
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+WHERE i.voided = 0
+AND i.identifier_type IN (SELECT patient_identifier_type_id FROM patient_identifier_type WHERE name = 'ZL EMR ID' OR uuid = 'ZL EMR ID')
+AND i.patient_id IN (SELECT patient_id FROM ncd_patient_table);
+CREATE INDEX temp_ncd_pids_pi ON temp_ncd_pids(patient_id);
+UPDATE ncd_patient_table tt SET tt.emr_id = (SELECT i.identifier FROM temp_ncd_pids i WHERE i.patient_id = tt.patient_id
+    ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
+
 SELECT
-zlemr(patient_id) emr_id,
+emr_id,
 birthdate ,
 sex,
 department,

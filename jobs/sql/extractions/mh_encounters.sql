@@ -141,7 +141,17 @@ create index temp_mh_encounters_li on temp_mh_encounters(location_id);
 drop temporary table if exists temp_mh_users;
 create temporary table temp_mh_users (creator int primary key, creator_name text);
 insert into temp_mh_users(creator) select distinct creator from temp_mh_encounters where creator is not null;
-update temp_mh_users set creator_name = person_name_of_user(creator);
+-- candidate names of these users, picked per user in person_name_of_user()'s order
+drop temporary table if exists temp_mh_user_names;
+create temporary table temp_mh_user_names
+select u.user_id, pn.given_name, pn.family_name, pn.preferred, pn.date_created, pn.person_name_id
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0
+and u.user_id in (select creator from temp_mh_users);
+create index temp_mh_user_names_ui on temp_mh_user_names(user_id);
+update temp_mh_users t set t.creator_name = (select concat(n.given_name, ' ', n.family_name) from temp_mh_user_names n where n.user_id = t.creator
+    order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 update temp_mh_encounters t
 inner join temp_mh_users u on u.creator = t.creator
@@ -215,9 +225,33 @@ select distinct patient_id from temp_mh_encounters;
 
 create index temp_mh_patient_pi on temp_mh_patient(patient_id);
 
-update temp_mh_patient set emr_id = zlemr(patient_id);
-update temp_mh_patient set dossier_id = dosid(patient_id);
-update temp_mh_patient set unknown_patient = unknown_patient(patient_id);
+-- candidate ZL EMR ID and dossier identifiers, picked per patient in zlemr()'s and dosid()'s orders
+drop temporary table if exists temp_mh_pids;
+create temporary table temp_mh_pids
+select i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created, i.patient_identifier_id,
+	i.identifier_type in (select patient_identifier_type_id from patient_identifier_type where name = 'ZL EMR ID' or uuid = 'ZL EMR ID') as is_zlemr,
+	i.identifier_type in (select patient_identifier_type_id from patient_identifier_type where uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566') as is_dosid
+from patient_identifier i
+where i.voided = 0
+and i.identifier_type in (select patient_identifier_type_id from patient_identifier_type
+	where name = 'ZL EMR ID' or uuid in ('ZL EMR ID', 'e66645eb-03a8-4991-b4ce-e87318e37566'))
+and i.patient_id in (select patient_id from temp_mh_patient);
+create index temp_mh_pids_pi on temp_mh_pids(patient_id);
+
+update temp_mh_patient t
+set t.emr_id = (select i.identifier from temp_mh_pids i where i.patient_id = t.patient_id and i.is_zlemr
+	order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_mh_patient t
+set t.dossier_id = (select i.identifier from temp_mh_pids i where i.patient_id = t.patient_id and i.is_dosid
+	order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
+
+-- unknown_patient: the patient id when they have a non-voided 'Unknown patient' attribute
+update temp_mh_patient t
+inner join (select distinct pa.person_id from person_attribute pa
+	where pa.voided = 0
+	and pa.person_attribute_type_id in (select person_attribute_type_id from person_attribute_type where name = 'Unknown patient')) u
+	on u.person_id = t.patient_id
+set t.unknown_patient = t.patient_id;
 
 -- loc_registered: location of the first (lowest encounter_id) registration encounter
 set @reg_enc_type = (select encounter_type_id from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6');
@@ -242,12 +276,19 @@ set t.gender = p.gender;
 -- the preferred, then latest, address of each patient
 drop temporary table if exists temp_mh_patient_address;
 create temporary table temp_mh_patient_address (patient_id int primary key, person_address_id int);
+drop temporary table if exists temp_mh_address_cand;
+create temporary table temp_mh_address_cand
+select a.person_id, a.person_address_id, a.preferred, a.date_created
+from person_address a
+where a.voided = 0
+and a.person_id in (select patient_id from temp_mh_patient);
+create index temp_mh_address_cand_pi on temp_mh_address_cand(person_id);
+
 insert into temp_mh_patient_address(patient_id, person_address_id)
 select t.patient_id,
-	(select a2.person_address_id from person_address a2
+	(select a2.person_address_id from temp_mh_address_cand a2
 	where a2.person_id = t.patient_id
-	and a2.voided = 0
-	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
+	order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1)
 from temp_mh_patient t;
 
 update temp_mh_patient t
@@ -259,7 +300,18 @@ set 	t.department = a.state_province,
 	t.locality = a.address1,
 	t.street_landmark = a.address2;
 
-update temp_mh_patient set section_communale_CDC_ID = cdc_id(patient_id);
+-- section_communale_CDC_ID: cdc_id() picks the same address, then its section in the address hierarchy
+update temp_mh_patient t
+inner join (
+	select pa.patient_id, max(ahe_section.user_generated_id) as cdc_id
+	from temp_mh_patient_address pa
+	inner join person_address a on a.person_address_id = pa.person_address_id
+	left outer join address_hierarchy_entry ahe_country on ahe_country.name = a.country
+	left outer join address_hierarchy_entry ahe_dept on ahe_dept.level_id = ahe_country.level_id + 1 and ahe_dept.parent_id = ahe_country.address_hierarchy_entry_id and ahe_dept.name = a.state_province
+	left outer join address_hierarchy_entry ahe_commune on ahe_commune.level_id = ahe_dept.level_id + 1 and ahe_commune.parent_id = ahe_dept.address_hierarchy_entry_id and ahe_commune.name = a.city_village
+	left outer join address_hierarchy_entry ahe_section on ahe_section.level_id = ahe_commune.level_id + 1 and ahe_section.parent_id = ahe_commune.address_hierarchy_entry_id and ahe_section.name = a.address3
+	group by pa.patient_id) c on c.patient_id = t.patient_id
+set t.section_communale_CDC_ID = c.cdc_id;
 
 update temp_mh_encounters t
 inner join temp_mh_patient p on t.patient_id = p.patient_id
