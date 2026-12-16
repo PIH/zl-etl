@@ -14,6 +14,7 @@ visit_location varchar(255),
 creator int,
 concept_id int,
 value_coded int,
+value_text text,
 encounter_datetime datetime,
 encounter_location varchar(150),
 site varchar(255),
@@ -58,6 +59,7 @@ obs_id,
 obs_datetime,
 concept_id,
 value_coded,
+value_text,
 date_created,
 creator
 )
@@ -68,6 +70,7 @@ obs_id,
 obs_datetime,
 concept_id,
 value_coded,
+value_text,
 date_created,
 creator
 from obs where voided = 0 and concept_id in (@procedure1, @procedure2, @non_coded_procedure);
@@ -87,10 +90,9 @@ inner join locations ls on ls.location_id = tp.location_id
 set tp.encounter_location = ls.location_name,
     tp.site = ls.site;
 
+-- non-coded: the row's own obs text
 update temp_procedure tp set procedures = 
-if(concept_id in (@procedure1, @procedure2), concept_name(tp.value_coded, 'en'), 
-(select value_text from obs o where voided = 0 and o.encounter_id = tp.encounter_id and o.concept_id = @non_coded_procedure)
-),
+if(concept_id in (@procedure1, @procedure2), concept_name(tp.value_coded, 'en'), tp.value_text),
 procedure_coded = if(concept_id in (@procedure1, @procedure2), 1, 0);
 
 update temp_procedure tp set entered_by  = person_name_of_user(tp.creator);
