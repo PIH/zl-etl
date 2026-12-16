@@ -219,57 +219,6 @@ update temp_pmtct_visit t
 set hiv_program_id = patient_program_id_from_encounter(patient_id, @hiv_program, encounter_id);
 
 
-/*
--- index asc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_visit_index_asc;
-CREATE TEMPORARY TABLE temp_pmtct_visit_index_asc
-(
-    SELECT
-            visit_date,
-            visit_id,
-            encounter_id,
-            patient_id,
-			index_asc
-    FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            visit_date,
-            visit_id,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_pmtct_visit,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, visit_date ASC, visit_id ASC, encounter_id ASC
-        ) index_ascending );
-
--- index desc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_visit_index_desc;
-CREATE TEMPORARY TABLE temp_pmtct_visit_index_desc
-(
-    SELECT
-            visit_date,
-            visit_id,
-            encounter_id,
-            patient_id,
-			index_desc
-    FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            visit_date,
-            visit_id,
-            encounter_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_pmtct_visit,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, visit_date DESC, visit_id DESC, encounter_id DESC
-        ) index_descending );
- 
-UPDATE temp_pmtct_visit t SET t.index_asc = (SELECT index_asc FROM temp_pmtct_visit_index_asc a WHERE t.visit_id = a.visit_id AND t.encounter_id = a.encounter_id);
-UPDATE temp_pmtct_visit t SET t.index_desc = (SELECT index_desc FROM temp_pmtct_visit_index_desc b WHERE t.visit_id = b.visit_id AND t.encounter_id = b.encounter_id);
-*/
-
 create index temp_pmtct_visit_vi on temp_pmtct_visit(visit_id);
 update temp_pmtct_visit t
 inner join visit v on v.visit_id = t.visit_id
