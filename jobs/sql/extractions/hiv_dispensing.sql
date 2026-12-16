@@ -59,8 +59,9 @@ regimen_match char(1)
  create index temp_HIV_dispensing_encounter_id on temp_HIV_dispensing (encounter_id);
 
  insert into temp_HIV_dispensing (patient_id, encounter_id, visit_id, dispense_date, date_entered, user_entered, encounter_location_id)
- select patient_id, encounter_id, visit_id, encounter_datetime, date_created, username(creator), e.location_id  from encounter e
- where encounter_type = @HIV_dispensing and voided = 0;
+ select e.patient_id, e.encounter_id, e.visit_id, e.encounter_datetime, e.date_created, ifnull(u.username, u.system_id), e.location_id  from encounter e
+ left outer join users u on u.user_id = e.creator
+ where e.encounter_type = @HIV_dispensing and e.voided = 0;
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
@@ -329,17 +330,32 @@ inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
 inner join temp_obs o on o.obs_id = l.obs_id
 set tms_1_quantity = o.value_numeric;
 
--- INH 1
+-- INH 1 and INH 2: the first and second INH obs of each encounter, found once per encounter (P4)
 set @c_pih_1535 = concept_from_mapping('PIH','1535');
 set @c_pih_656 = concept_from_mapping('PIH','656');
-update temp_HIV_dispensing t
-inner join temp_obs o on obs_id = 
+drop temporary table if exists temp_inh_obs;
+create temporary table temp_inh_obs (encounter_id int primary key, inh_1_obs_id int, inh_2_obs_id int);
+insert into temp_inh_obs (encounter_id, inh_1_obs_id)
+select t.encounter_id,
 	(select obs_id from temp_obs2 o2
 	where o2.encounter_id = t.encounter_id 
 	and o2.concept_id  = @c_pih_1535
 	and o2.value_coded = @c_pih_656
 	order by o2.obs_datetime asc, o2.obs_id asc 
 	limit 1 offset 0)
+from temp_HIV_dispensing t;
+
+update temp_inh_obs i set inh_2_obs_id =
+	(select obs_id from temp_obs2 o2
+	where o2.encounter_id = i.encounter_id 
+	and o2.concept_id  = @c_pih_1535
+	and o2.value_coded = @c_pih_656
+	order by o2.obs_datetime asc, o2.obs_id asc 
+	limit 1 offset 1);
+
+update temp_HIV_dispensing t
+inner join temp_inh_obs i on i.encounter_id = t.encounter_id
+inner join temp_obs o on o.obs_id = i.inh_1_obs_id
 set t.inh_1_obs_group_id = o.obs_group_id ;
 	
 set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
@@ -365,16 +381,9 @@ inner join temp_obs o on o.obs_id = l.obs_id
 set inh_1_sequence = concept_name(o.value_coded,@locale) ;
 
 -- INH 2
-set @c_pih_1535 = concept_from_mapping('PIH','1535');
-set @c_pih_656 = concept_from_mapping('PIH','656');
 update temp_HIV_dispensing t
-inner join temp_obs o on obs_id = 
-	(select obs_id from temp_obs2 o2
-	where o2.encounter_id = t.encounter_id 
-	and o2.concept_id  = @c_pih_1535
-	and o2.value_coded = @c_pih_656
-	order by o2.obs_datetime asc, o2.obs_id asc 
-	limit 1 offset 1)
+inner join temp_inh_obs i on i.encounter_id = t.encounter_id
+inner join temp_obs o on o.obs_id = i.inh_2_obs_id
 set t.inh_2_obs_group_id = o.obs_group_id ;
 	
 set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
@@ -430,9 +439,16 @@ inner join locations ls on ls.location_id = v.location_id
 set t.visit_location = ls.location_name,
     t.site = ls.location_name;
 
+-- emr ids once per patient
+drop temporary table if exists temp_emrids;
+create temporary table temp_emrids (patient_id int(11) primary key, emr_id varchar(50));
+insert into temp_emrids (patient_id)
+select distinct patient_id from temp_HIV_dispensing;
+update temp_emrids set emr_id = zlemr(patient_id);
+
 # final query
 Select
-zlemr(t.patient_id),
+e.emr_id as `zlemr(t.patient_id)`,
 concat(@partition,'-',t.encounter_id),
 concat(@partition,'-',t.visit_id),
 t.visit_location,
@@ -478,4 +494,5 @@ t.regimen_match,
 dispense_date_ascending,
 dispense_date_descending
 from temp_HIV_dispensing t
-order by patient_id, dispense_date asc, encounter_id asc;
+left outer join temp_emrids e on e.patient_id = t.patient_id
+order by t.patient_id, t.dispense_date asc, t.encounter_id asc;
