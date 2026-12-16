@@ -85,11 +85,13 @@ update temp_eid t
 set art_start_date = 
 	(select min(ifnull(o.scheduled_date, o.date_activated)) from orders o
 	where o.patient_id  = t.patient_id
+	and o.voided = 0
 	and o.order_reason = concept_from_mapping('PIH','11197'));
 
 -- active on art
 update temp_eid t
 inner join orders o on o.patient_id = t.patient_id  and o.order_reason = concept_from_mapping('PIH','11197')
+	and o.voided = 0
 	and ifnull(o.scheduled_date, o.date_activated) <= NOW()
 	and (ifnull(o.date_stopped, o.auto_expire_date) is null 
 		or (ifnull(o.date_stopped, o.auto_expire_date) > now()))
