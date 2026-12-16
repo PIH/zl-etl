@@ -347,7 +347,8 @@ set inh_line =
 	(select concept_name(value_coded, @locale) from obs o 
 	where o.obs_group_id = i.obs_group_id 
 	and voided = 0
-	and concept_id = @inhLine)
+	and concept_id = @inhLine
+	order by o.obs_id desc limit 1)
 where drug = @isoniazid;
 
 set @drugStartDate = concept_from_mapping('PIH', 'HISTORICAL DRUG START DATE');
@@ -373,7 +374,7 @@ set i.inh_start_date = date(value_datetime);
 set @inhLine = concept_from_mapping('PIH', '13786');
 update temp_hiv_inh i 
 set inh_line = (select concept_name(value_coded, @locale) from obs o where o.obs_group_id = i.obs_group_id and voided = 0 
-and concept_id = @inhLine);
+and concept_id = @inhLine order by o.obs_id desc limit 1);
 
 set @drugStopDate = concept_from_mapping('PIH', 'HISTORICAL DRUG STOP DATE');
 set @treatmentStopDate = concept_from_mapping('PIH', '12748');
