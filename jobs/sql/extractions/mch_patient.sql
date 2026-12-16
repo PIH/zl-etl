@@ -133,6 +133,11 @@ AND         pp.date_completed IS NULL
 AND         pp.patient_id NOT IN (SELECT patient_id FROM temp_od_encounters)
 AND         pp.voided = 0
 AND         p.voided = 0
+-- one row per patient, from the latest open enrollment
+AND         pp.patient_program_id = (SELECT pp2.patient_program_id FROM patient_program pp2
+                                     WHERE pp2.patient_id = pp.patient_id AND pp2.program_id = @mch_patient_program_id
+                                     AND pp2.date_completed IS NULL AND pp2.voided = 0
+                                     ORDER BY pp2.date_enrolled DESC, pp2.patient_program_id DESC LIMIT 1)
 ;
 
 UPDATE temp_mch_prg  SET mch_emr_id = ZLEMR(patient_id);
