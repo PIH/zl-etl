@@ -120,30 +120,87 @@ INNER JOIN
    ) ids ON ids.patient_id = t.patient_id
 SET t.hiv_dossier_id = ids.ids;    
 
-UPDATE temp_patient
-SET gender = GENDER(patient_id),
-    birthdate = BIRTHDATE(patient_id),
-    given_name = PERSON_GIVEN_NAME(patient_id),
-    family_name = PERSON_FAMILY_NAME(patient_id),
-	nickname = PERSON_MIDDLE_NAME(patient_id);
+-- gender (GENDER() reads only non-voided persons) and birthdate
+UPDATE temp_patient t
+INNER JOIN person p ON p.person_id = t.patient_id
+SET t.gender = IF(p.voided = 0, p.gender, NULL),
+    t.birthdate = p.birthdate;
 
-UPDATE temp_patient t set department = person_address_state_province(patient_id);
-UPDATE temp_patient t set commune = person_address_city_village(patient_id);
-UPDATE temp_patient t set section_communal = person_address_three(patient_id);
-UPDATE temp_patient t set locality = person_address_one(patient_id);
+-- the preferred name and address, each picked once per patient (as the PERSON_*_NAME / person_address_* functions pick)
+DROP TEMPORARY TABLE IF EXISTS temp_patient_name_address;
+CREATE TEMPORARY TABLE temp_patient_name_address (patient_id INT PRIMARY KEY, person_name_id INT, person_address_id INT);
+INSERT INTO temp_patient_name_address (patient_id, person_name_id)
+SELECT t.patient_id,
+       (SELECT n.person_name_id FROM person_name n
+        WHERE n.voided = 0 AND n.person_id = t.patient_id
+        ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1)
+FROM temp_patient t;
+UPDATE temp_patient_name_address t
+SET t.person_address_id =
+       (SELECT a.person_address_id FROM person_address a
+        WHERE a.voided = 0 AND a.person_id = t.patient_id
+        ORDER BY a.preferred DESC, a.date_created DESC, a.person_address_id DESC LIMIT 1);
+
+UPDATE temp_patient t
+INNER JOIN temp_patient_name_address x ON x.patient_id = t.patient_id
+INNER JOIN person_name n ON n.person_name_id = x.person_name_id
+SET t.given_name = n.given_name,
+    t.family_name = n.family_name,
+    t.nickname = n.middle_name;
+
 -- note that "street landmark" and "address" are the same data.  Note sure what downstream processes use it, so I left it like that
-UPDATE temp_patient t set street_landmark = person_address_two(patient_id);
-UPDATE temp_patient t set address = person_address_two(patient_id);
+UPDATE temp_patient t
+INNER JOIN temp_patient_name_address x ON x.patient_id = t.patient_id
+INNER JOIN person_address a ON a.person_address_id = x.person_address_id
+SET t.department = a.state_province,
+    t.commune = a.city_village,
+    t.section_communal = a.address3,
+    t.locality = a.address1,
+    t.street_landmark = a.address2,
+    t.address = a.address2;
 
 update temp_patient t set age =  ROUND(DATEDIFF(NOW(),t.birthdate) / 365.25 , 1);
 
 ## locations
 -- initial_enrollment_location : The registration location for the patient
 -- latest_enrollment_location:  The current location of the hiv program
-UPDATE temp_patient t SET initial_enrollment_location = initialProgramLocation(t.patient_id, @hiv_program_id);
-UPDATE temp_patient t set patient_program_id = mostRecentPatientProgramId(t.patient_id, @hiv_program_id);
-UPDATE temp_patient t SET program_location_id = PROGRAMLOCATIONID(t.patient_program_id);
-UPDATE temp_patient t SET latest_enrollment_location = currentProgramLocation(t.patient_id, @hiv_program_id);
+-- The HIV enrollments are read once; each patient's first, most recent and current one are picked from that copy
+-- (initialProgramLocation, mostRecentPatientProgramId, PROGRAMLOCATIONID and currentProgramLocation inlined)
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_enrollments;
+CREATE TEMPORARY TABLE temp_hiv_enrollments
+(patient_id INT, patient_program_id INT, date_enrolled DATETIME, date_completed_or_max DATETIME, location_id INT,
+ INDEX (patient_id, date_enrolled, date_completed_or_max, patient_program_id));
+INSERT INTO temp_hiv_enrollments (patient_id, patient_program_id, date_enrolled, date_completed_or_max, location_id)
+SELECT pp.patient_id, pp.patient_program_id, pp.date_enrolled, IFNULL(pp.date_completed,'9999-12-31'), pp.location_id
+FROM patient_program pp
+WHERE pp.program_id = @hiv_program_id
+AND pp.voided = 0;
+
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_enrollment_picks;
+CREATE TEMPORARY TABLE temp_hiv_enrollment_picks (patient_id INT PRIMARY KEY, initial_pp_id INT, recent_pp_id INT, current_pp_id INT);
+INSERT INTO temp_hiv_enrollment_picks (patient_id)
+SELECT DISTINCT patient_id FROM temp_hiv_enrollments;
+UPDATE temp_hiv_enrollment_picks x SET x.initial_pp_id =
+    (SELECT e.patient_program_id FROM temp_hiv_enrollments e WHERE e.patient_id = x.patient_id
+     ORDER BY e.date_enrolled ASC, e.date_completed_or_max ASC, e.patient_program_id ASC LIMIT 1);
+UPDATE temp_hiv_enrollment_picks x SET x.recent_pp_id =
+    (SELECT e.patient_program_id FROM temp_hiv_enrollments e WHERE e.patient_id = x.patient_id
+     ORDER BY e.date_enrolled DESC, e.patient_program_id DESC LIMIT 1);
+UPDATE temp_hiv_enrollment_picks x SET x.current_pp_id =
+    (SELECT e.patient_program_id FROM temp_hiv_enrollments e WHERE e.patient_id = x.patient_id
+     ORDER BY e.date_enrolled DESC, e.date_completed_or_max DESC, e.patient_program_id DESC LIMIT 1);
+
+UPDATE temp_patient t
+INNER JOIN temp_hiv_enrollment_picks x ON x.patient_id = t.patient_id
+INNER JOIN patient_program i ON i.patient_program_id = x.initial_pp_id
+INNER JOIN patient_program r ON r.patient_program_id = x.recent_pp_id
+INNER JOIN patient_program c ON c.patient_program_id = x.current_pp_id
+LEFT OUTER JOIN location il ON il.location_id = i.location_id
+LEFT OUTER JOIN location cl ON cl.location_id = c.location_id
+SET t.initial_enrollment_location = il.name,
+    t.patient_program_id = x.recent_pp_id,
+    t.program_location_id = r.location_id,
+    t.latest_enrollment_location = cl.name;
 
 ## birth address (the latest entered obs of each)
 set @c_pih_city_village = concept_from_mapping('PIH','City Village');
@@ -501,15 +558,59 @@ SELECT patient_id, MAX(encounter_id) FROM encounter WHERE encounter_id IN
 AND voided = 0
 GROUP BY patient_id;
 
-UPDATE temp_socio_economics t SET socio_people_in_house = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'NUMBER OF PEOPLE WHO LIVE IN HOUSE INCLUDING PATIENT');
-UPDATE temp_socio_economics t SET socio_rooms_in_house = OBS_VALUE_NUMERIC(t.encounter_id, 'PIH', 'NUMBER OF ROOMS IN HOUSE');
-UPDATE temp_socio_economics t SET socio_roof_type = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', 'ROOF MATERIAL', 'en');
-UPDATE temp_socio_economics t SET socio_floor_type = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', '1315', 'en');
-UPDATE temp_socio_economics t SET socio_has_latrine = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', 'Latrine', 'en');
-UPDATE temp_socio_economics t SET socio_has_radio = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', '1318', 'en');
-UPDATE temp_socio_economics t SET socio_years_of_education = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', 'HIGHEST LEVEL OF SCHOOL COMPLETED', 'en');
-UPDATE temp_socio_economics t SET socio_transport_method = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', '975', 'en');
-UPDATE temp_socio_economics t SET socio_transport_time = OBS_VALUE_CODED_LIST(t.encounter_id, 'PIH', 'CLINIC TRAVEL TIME', 'en');
+-- the socio-economic answers: the encounters' obs read once (OBS_VALUE_NUMERIC and OBS_VALUE_CODED_LIST inlined)
+set @c_pih_number_of_people_who_live_in_house_including_patient = CONCEPT_FROM_MAPPING('PIH', 'NUMBER OF PEOPLE WHO LIVE IN HOUSE INCLUDING PATIENT');
+set @c_pih_number_of_rooms_in_house = CONCEPT_FROM_MAPPING('PIH', 'NUMBER OF ROOMS IN HOUSE');
+set @c_pih_roof_material = CONCEPT_FROM_MAPPING('PIH', 'ROOF MATERIAL');
+set @c_pih_1315 = CONCEPT_FROM_MAPPING('PIH', '1315');
+set @c_pih_latrine = CONCEPT_FROM_MAPPING('PIH', 'Latrine');
+set @c_pih_1318 = CONCEPT_FROM_MAPPING('PIH', '1318');
+set @c_pih_highest_level_of_school_completed = CONCEPT_FROM_MAPPING('PIH', 'HIGHEST LEVEL OF SCHOOL COMPLETED');
+set @c_pih_975 = CONCEPT_FROM_MAPPING('PIH', '975');
+set @c_pih_clinic_travel_time = CONCEPT_FROM_MAPPING('PIH', 'CLINIC TRAVEL TIME');
+
+DROP TEMPORARY TABLE IF EXISTS temp_socio_obs;
+CREATE TEMPORARY TABLE temp_socio_obs
+SELECT o.obs_id, o.encounter_id, o.concept_id, o.value_coded, o.value_numeric, o.date_created
+FROM obs o
+INNER JOIN temp_socio_economics t ON t.encounter_id = o.encounter_id
+WHERE o.voided = 0
+AND o.concept_id IN (@c_pih_number_of_people_who_live_in_house_including_patient, @c_pih_number_of_rooms_in_house,
+    @c_pih_roof_material, @c_pih_1315, @c_pih_latrine, @c_pih_1318, @c_pih_highest_level_of_school_completed,
+    @c_pih_975, @c_pih_clinic_travel_time);
+CREATE INDEX temp_socio_obs_ec ON temp_socio_obs (encounter_id, concept_id);
+
+DROP TEMPORARY TABLE IF EXISTS temp_socio_answers;
+CREATE TEMPORARY TABLE temp_socio_answers (encounter_id INT, concept_id INT, answers TEXT, PRIMARY KEY (encounter_id, concept_id));
+INSERT INTO temp_socio_answers (encounter_id, concept_id, answers)
+SELECT encounter_id, concept_id,
+       group_concat(distinct concept_name(value_coded, 'en') order by concept_name(value_coded, 'en') separator ' | ')
+FROM temp_socio_obs
+WHERE value_coded IS NOT NULL
+GROUP BY encounter_id, concept_id;
+
+UPDATE temp_socio_economics t SET socio_people_in_house =
+    (SELECT o.value_numeric FROM temp_socio_obs o
+     WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_number_of_people_who_live_in_house_including_patient
+     ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+UPDATE temp_socio_economics t SET socio_rooms_in_house =
+    (SELECT o.value_numeric FROM temp_socio_obs o
+     WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_number_of_rooms_in_house
+     ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_roof_material
+SET t.socio_roof_type = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_1315
+SET t.socio_floor_type = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_latrine
+SET t.socio_has_latrine = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_1318
+SET t.socio_has_radio = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_highest_level_of_school_completed
+SET t.socio_years_of_education = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_975
+SET t.socio_transport_method = a.answers;
+UPDATE temp_socio_economics t INNER JOIN temp_socio_answers a ON a.encounter_id = t.encounter_id AND a.concept_id = @c_pih_clinic_travel_time
+SET t.socio_transport_time = a.answers;
 
 DROP TEMPORARY TABLE IF EXISTS temp_socio_hiv_intake;
 CREATE TEMPORARY TABLE temp_socio_hiv_intake(
@@ -758,9 +859,36 @@ INNER JOIN encounter le ON le.encounter_id = x.encounter_id
 SET t.latest_encounter = le.encounter_id,
     t.last_pickup_date = DATE(le.encounter_datetime);
 
-UPDATE temp_hiv_dispensing t SET last_pickup_months_dispensed =  OBS_VALUE_NUMERIC(t.latest_encounter, 'PIH', '3102');
+-- the latest dispensing encounters' obs, read once (OBS_VALUE_NUMERIC and OBS_VALUE_CODED_LIST inlined)
+set @c_pih_3102 = CONCEPT_FROM_MAPPING('PIH', '3102');
+set @c_ciel_166073 = CONCEPT_FROM_MAPPING('CIEL', '166073');
+SET @agent_concept = CONCEPT_FROM_MAPPING('CIEL', '164141');
+DROP TEMPORARY TABLE IF EXISTS temp_last_pickup_obs;
+CREATE TEMPORARY TABLE temp_last_pickup_obs
+SELECT o.obs_id, o.encounter_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text, o.date_created
+FROM obs o
+INNER JOIN temp_hiv_dispensing t ON t.latest_encounter = o.encounter_id
+WHERE o.voided = 0
+AND o.concept_id IN (@c_pih_3102, @c_ciel_166073, @agent_concept);
+CREATE INDEX temp_last_pickup_obs_ec ON temp_last_pickup_obs (encounter_id, concept_id);
 
-UPDATE temp_hiv_dispensing t SET last_pickup_treatment_line = OBS_VALUE_CODED_LIST(t.latest_encounter, 'CIEL', '166073', 'en');
+UPDATE temp_hiv_dispensing t SET last_pickup_months_dispensed =
+    (SELECT o.value_numeric FROM temp_last_pickup_obs o
+     WHERE o.encounter_id = t.latest_encounter AND o.concept_id = @c_pih_3102
+     ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+DROP TEMPORARY TABLE IF EXISTS temp_last_pickup_line;
+CREATE TEMPORARY TABLE temp_last_pickup_line (encounter_id INT PRIMARY KEY, answers TEXT);
+INSERT INTO temp_last_pickup_line (encounter_id, answers)
+SELECT encounter_id,
+       group_concat(distinct concept_name(value_coded, 'en') order by concept_name(value_coded, 'en') separator ' | ')
+FROM temp_last_pickup_obs
+WHERE concept_id = @c_ciel_166073
+AND value_coded IS NOT NULL
+GROUP BY encounter_id;
+
+UPDATE temp_hiv_dispensing t INNER JOIN temp_last_pickup_line l ON l.encounter_id = t.latest_encounter
+SET t.last_pickup_treatment_line = l.answers;
 
 SET @next_pickup_concept = CONCEPT_FROM_MAPPING('CIEL', '5096');
 -- the latest entered obs (highest obs_id) if the encounter has more than one (P10)
@@ -770,9 +898,8 @@ INNER JOIN obs o ON o.obs_id = l.obs_id
 SET t.next_pickup_date = DATE(o.value_datetime);
 UPDATE temp_hiv_dispensing t SET days_late_to_pickup = TIMESTAMPDIFF(DAY, next_pickup_date, NOW());
 
-SET @agent_concept = CONCEPT_FROM_MAPPING('CIEL', '164141');
-UPDATE temp_hiv_dispensing t SET agent = (SELECT o.value_text FROM obs o WHERE o.voided = 0
-    AND o.encounter_id = t.latest_encounter AND o.concept_id = @agent_concept ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+UPDATE temp_hiv_dispensing t SET agent = (SELECT o.value_text FROM temp_last_pickup_obs o
+    WHERE o.encounter_id = t.latest_encounter AND o.concept_id = @agent_concept ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 -- initial art dispensing info
 set @arv1 = CONCEPT_FROM_MAPPING('PIH', '3013');
@@ -854,14 +981,31 @@ inner join temp_first_art_slots s on s.person_id = t.patient_id and s.value_code
 set t.arv3_obs_group_id = s.obs_group_id,
 	t.arv3_obs_date = s.obs_datetime;
 
-update temp_art_summary t 
-set arv1_drug = obs_from_group_id_value_coded_list(arv1_obs_group_id, 'PIH','1282',@locale);
+-- the drugs of each first ARV group, one grouped pass (obs_from_group_id_value_coded_list inlined)
+set @c_pih_1282 = concept_from_mapping('PIH','1282');
+DROP TEMPORARY TABLE IF EXISTS temp_first_art_drugs;
+CREATE TEMPORARY TABLE temp_first_art_drugs (obs_group_id INT PRIMARY KEY, drugs TEXT);
+INSERT INTO temp_first_art_drugs (obs_group_id, drugs)
+SELECT o.obs_group_id,
+       group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ')
+FROM obs o
+INNER JOIN (SELECT DISTINCT obs_group_id FROM temp_first_art_slots) s ON s.obs_group_id = o.obs_group_id
+WHERE o.voided = 0
+AND o.concept_id = @c_pih_1282
+AND o.value_coded IS NOT NULL
+GROUP BY o.obs_group_id;
 
 update temp_art_summary t 
-set arv2_drug = obs_from_group_id_value_coded_list(arv2_obs_group_id, 'PIH','1282',@locale);
+inner join temp_first_art_drugs d on d.obs_group_id = t.arv1_obs_group_id
+set t.arv1_drug = d.drugs;
 
 update temp_art_summary t 
-set arv3_drug = obs_from_group_id_value_coded_list(arv3_obs_group_id, 'PIH','1282',@locale);
+inner join temp_first_art_drugs d on d.obs_group_id = t.arv2_obs_group_id
+set t.arv2_drug = d.drugs;
+
+update temp_art_summary t 
+inner join temp_first_art_drugs d on d.obs_group_id = t.arv3_obs_group_id
+set t.arv3_drug = d.drugs;
 
 update temp_patient t 
 inner join temp_art_summary tas on tas.patient_id = t.patient_id
@@ -887,14 +1031,23 @@ set @ART_order_reason = concept_from_mapping( 'CIEL','138405');
 
 -- the first ART order (by date_activated, date_created, order_id) for each patient
 -- (a GROUP BY over an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
+-- the ART orders, read once
+DROP TEMPORARY TABLE IF EXISTS temp_art_orders;
+CREATE TEMPORARY TABLE temp_art_orders
+(patient_id INT, order_id INT, date_activated DATETIME, date_created DATETIME, concept_id INT, date_stopped DATETIME, voided TINYINT,
+ INDEX (patient_id, date_activated, date_created, order_id));
+INSERT INTO temp_art_orders (patient_id, order_id, date_activated, date_created, concept_id, date_stopped, voided)
+SELECT o.patient_id, o.order_id, o.date_activated, o.date_created, o.concept_id, o.date_stopped, o.voided
+FROM orders o
+WHERE o.order_reason = @ART_order_reason;
+
 INSERT INTO temp_hiv_art (patient_id)
-	SELECT DISTINCT o.patient_id FROM orders o
-	WHERE o.order_reason = @ART_order_reason
+	SELECT DISTINCT patient_id FROM temp_art_orders
 ;
 
 UPDATE temp_hiv_art t SET t.order_id =
-	(SELECT o.order_id FROM orders o
-	WHERE o.patient_id = t.patient_id AND o.order_reason = @ART_order_reason
+	(SELECT o.order_id FROM temp_art_orders o
+	WHERE o.patient_id = t.patient_id
 	ORDER BY o.date_activated, o.date_created, o.order_id LIMIT 1);
 
 UPDATE temp_hiv_art t INNER JOIN orders o ON o.order_id = t.order_id
@@ -902,7 +1055,18 @@ SET t.art_start_date = o.date_activated,
 	t.initial_art_regimen = concept_name(o.concept_id, 'en');
 
 
-UPDATE temp_hiv_art t set art_regimen = ActiveDrugConceptNameList(t.patient_id, 'CIEL','138405','en');
+-- the active (not stopped) ART orders' drugs, as ActiveDrugConceptNameList
+DROP TEMPORARY TABLE IF EXISTS temp_art_active_regimen;
+CREATE TEMPORARY TABLE temp_art_active_regimen (patient_id INT PRIMARY KEY, art_regimen TEXT);
+INSERT INTO temp_art_active_regimen (patient_id, art_regimen)
+SELECT patient_id, group_concat(concept_name(concept_id, 'en') order by order_id)
+FROM temp_art_orders
+WHERE date_stopped IS NULL
+AND voided = 0
+GROUP BY patient_id;
+
+UPDATE temp_hiv_art t INNER JOIN temp_art_active_regimen r ON r.patient_id = t.patient_id
+SET t.art_regimen = r.art_regimen;
 
 update temp_patient t 
 inner join temp_hiv_art tha on tha.patient_id = t.patient_id 
@@ -970,6 +1134,8 @@ and voided = 0
 order by o.obs_id
 ;
 
+create index temp_partner_status_cc on temp_partner_status(contact_construct_obs_group_id);
+
 -- update partner contact constructs for HIV result
 set @c_pih_2169 = concept_from_mapping('PIH','2169');
 update temp_partner_status t
@@ -992,11 +1158,19 @@ select tps_id, patient_id, status_datetime, status from temp_partner_status;
 
 create index temp_partner_status2_c1 on temp_partner_status2(patient_id, status_datetime);
 
-update temp_patient t 
-inner join temp_partner_status tps on tps_id =
+-- each patient's latest status, found once per patient (P4)
+drop temporary table if exists temp_partner_status_latest;
+create temporary table temp_partner_status_latest (patient_id int primary key, tps_id int);
+insert into temp_partner_status_latest (patient_id, tps_id)
+select p.patient_id,
 	(select tps2.tps_id from temp_partner_status2 tps2
-	where tps2.patient_id = t.patient_id 
+	where tps2.patient_id = p.patient_id 
 	order by tps2.status_datetime desc, tps2.tps_id desc limit 1)
+from (select distinct patient_id from temp_partner_status where patient_id is not null) p;
+
+update temp_patient t 
+inner join temp_partner_status_latest l on l.patient_id = t.patient_id
+inner join temp_partner_status tps on tps.tps_id = l.tps_id
 set t.partner_hiv_status = tps.status;
 
 update temp_patient 
@@ -1024,24 +1198,32 @@ update temp_patient set  biometrics_collected = 0, biometrics_collector = null w
 -- the latest program enrollment ended by a transfer (by date_enrolled, then patient_program_id)
 -- (joining an ordered derived table picks that row only on MySQL 5.6, not on 5.7 or later)
 -- Found per patient first: a subquery in the join condition itself is run for every pair of rows.
+-- The enrollments ended by a transfer are read once, and each patient's latest picked from that copy.
+drop temporary table if exists temp_transfer_programs;
+create temporary table temp_transfer_programs (patient_id int, date_enrolled datetime, patient_program_id int,
+    index (patient_id, date_enrolled, patient_program_id));
+insert into temp_transfer_programs (patient_id, date_enrolled, patient_program_id)
+select p.patient_id, p.date_enrolled, p.patient_program_id
+from patient_program p
+where p.outcome_concept_id = @transfer_to_zl
+  and p.voided = 0;
+
 drop temporary table if exists temp_latest_transfer_program;
-create temporary table temp_latest_transfer_program (patient_id int, patient_program_id int, index (patient_id));
-insert into temp_latest_transfer_program (patient_id, patient_program_id)
-select t.patient_id,
-    (select p.patient_program_id
-    from patient_program p
-    where p.patient_id = t.patient_id
-      and p.outcome_concept_id = @transfer_to_zl
-      and p.voided = 0
-    order by p.date_enrolled desc, p.patient_program_id desc limit 1)
-from temp_patient t;
+create temporary table temp_latest_transfer_program (patient_id int primary key, patient_program_id int);
+insert into temp_latest_transfer_program (patient_id)
+select distinct patient_id from temp_transfer_programs;
+update temp_latest_transfer_program x set x.patient_program_id =
+    (select p.patient_program_id from temp_transfer_programs p
+    where p.patient_id = x.patient_id
+    order by p.date_enrolled desc, p.patient_program_id desc limit 1);
 
 update temp_patient t
 inner join temp_latest_transfer_program x on x.patient_id = t.patient_id
 inner join patient_program latest_transfer_program
 on latest_transfer_program.patient_program_id = x.patient_program_id
+left outer join location tl on tl.location_id = latest_transfer_program.location_id
 SET
-    t.transfer_from_location = location_name(latest_transfer_program.location_id),
+    t.transfer_from_location = tl.name,
     t.transfer_from_date = latest_transfer_program.date_completed;
 
 ### Final Query
