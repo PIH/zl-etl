@@ -552,6 +552,7 @@ SET @cid_12421 = concept_from_mapping('PIH','12421');
 SET @cid_12429 = concept_from_mapping('PIH','12429');
 SET @cid_10646 = concept_from_mapping('PIH','10646');
 SET @cid_12426 = concept_from_mapping('PIH','12426');
+SET @cid_1065  = concept_from_mapping('PIH','1065');
 
 UPDATE temp_mh_encounters
 SET past_suicidal_ideation =
@@ -667,7 +668,6 @@ SET medication_comments =
 
 -- Plan Section --------------------------------------------
 SET @cid_5272  = concept_from_mapping('PIH','5272');
-SET @cid_1065  = concept_from_mapping('PIH','1065');
 SET @cid_968   = concept_from_mapping('PIH','968');
 SET @cid_5596  = concept_from_mapping('PIH','5596');
 SET @cid_10649 = concept_from_mapping('PIH','10649');
