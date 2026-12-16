@@ -160,7 +160,7 @@ SELECT
 	DATE(encounter_datetime),
 	ENCOUNTER_LOCATION_NAME(encounter_id),
     date_created,
-    creator
+    username(creator)
 FROM
 	encounter
 WHERE
