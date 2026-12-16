@@ -29,9 +29,9 @@ INSERT INTO oncology_monthly_summary(patient_id,patient_program_id,emr_id,enroll
 SELECT 
 pp.patient_id,
 pp.patient_program_id,
-zlemr(pp.patient_id) emr_id,
+null emr_id,
 pp.date_enrolled enrollment_date,
-initialProgramLocation( pp.patient_id ,@prog_id) enrollment_location,
+null enrollment_location,
 pp.date_completed program_completion_date,
 concept_name(outcome_concept_id,'en') program_outcome
 FROM patient_program pp 
@@ -39,6 +39,30 @@ WHERE  -- pp.patient_id = 267645 AND
 pp.program_id = @prog_id
 AND pp.voided = 0
 ;
+
+CREATE INDEX oncology_monthly_summary_pi ON oncology_monthly_summary(patient_id);
+
+-- emr_id and enrollment location (as initialProgramLocation: location of the first enrollment), once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_onc_patients;
+CREATE TEMPORARY TABLE temp_onc_patients (patient_id int PRIMARY KEY, emr_id varchar(50), enrollment_location varchar(255));
+INSERT INTO temp_onc_patients(patient_id) SELECT DISTINCT patient_id FROM oncology_monthly_summary;
+UPDATE temp_onc_patients SET emr_id = zlemr(patient_id);
+
+DROP TEMPORARY TABLE IF EXISTS temp_onc_enrollments;
+CREATE TEMPORARY TABLE temp_onc_enrollments
+SELECT pp.patient_id, pp.date_enrolled, IFNULL(pp.date_completed,'9999-12-31') date_completed_sort, pp.patient_program_id, l.name location_name
+FROM patient_program pp
+LEFT OUTER JOIN location l ON l.location_id = pp.location_id
+WHERE pp.program_id = @prog_id
+AND pp.voided = 0;
+CREATE INDEX temp_onc_enrollments_pi ON temp_onc_enrollments(patient_id, date_enrolled, date_completed_sort, patient_program_id);
+
+UPDATE temp_onc_patients t SET enrollment_location = (
+    SELECT e.location_name FROM temp_onc_enrollments e WHERE e.patient_id = t.patient_id
+    ORDER BY e.date_enrolled ASC, e.date_completed_sort ASC, e.patient_program_id ASC LIMIT 1);
+
+UPDATE oncology_monthly_summary t INNER JOIN temp_onc_patients p ON p.patient_id = t.patient_id
+SET t.emr_id = p.emr_id, t.enrollment_location = p.enrollment_location;
 
 -- latest_intake_date
 UPDATE oncology_monthly_summary src INNER JOIN (
@@ -68,6 +92,7 @@ FROM patient_program pp
 WHERE pp.program_id = @prog_id
 AND pp.voided = 0
 GROUP BY patient_id;
+CREATE INDEX ltst_prog_stats_idx ON ltst_prog_stats(patient_program_id);
 
 DROP TEMPORARY TABLE IF EXISTS ltst_trt_enc;
 CREATE TEMPORARY TABLE ltst_trt_enc
@@ -77,6 +102,7 @@ FROM encounter e
 WHERE encounter_type = @trt_enc_type
 AND voided = 0
 GROUP BY patient_id;
+CREATE INDEX ltst_trt_enc_idx ON ltst_trt_enc(encounter_id);
 
 DROP TEMPORARY TABLE IF EXISTS ltst_int_enc;
 CREATE TEMPORARY TABLE ltst_int_enc
@@ -86,6 +112,7 @@ FROM encounter e
 WHERE encounter_type = @intake_enc_type
 AND voided = 0
 GROUP BY patient_id;
+CREATE INDEX ltst_int_enc_idx ON ltst_int_enc(encounter_id);
 
 -- Program Status
 -- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
@@ -93,64 +120,61 @@ SET @status_11582 = concept_from_mapping('PIH','11582');
 SET @status_11583 = concept_from_mapping('PIH','11583');
 SET @status_1345 = concept_from_mapping('PIH','1345');
 SET @status_2224 = concept_from_mapping('PIH','2224');
-UPDATE oncology_monthly_summary tgt
-SET latest_oncology_program_status = (
-SELECT 
-concept_name(pws.concept_id ,'en') program_status
-FROM patient_program pp 
-LEFT OUTER JOIN patient_state ps ON pp.patient_program_id =ps.patient_program_id 
-LEFT OUTER JOIN program_workflow_state pws ON pws.program_workflow_state_id =ps.state 
-WHERE pp.patient_id = tgt. patient_id -- 267645 
-AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_program_id FROM ltst_prog_stats)
-AND pp.voided = 0
-AND ps.voided = 0
-AND pws.concept_id IN (@status_11582, @status_11583, @status_1345, @status_2224)
-ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
-LIMIT 1 );
-
 -- Treatment Status
 SET @treatment_10364 = concept_from_mapping('PIH','10364');
 SET @treatment_10359 = concept_from_mapping('PIH','10359');
-UPDATE oncology_monthly_summary tgt
-SET latest_oncology_treatment_status = (
-SELECT 
-concept_name(pws.concept_id ,'en') program_status
-FROM patient_program pp 
-LEFT OUTER JOIN patient_state ps ON pp.patient_program_id =ps.patient_program_id 
-LEFT OUTER JOIN program_workflow_state pws ON pws.program_workflow_state_id =ps.state 
-WHERE pp.patient_id = tgt. patient_id -- 267645 
-AND pp.program_id = @prog_id AND pp.patient_program_id IN (SELECT patient_program_id FROM ltst_prog_stats)
+
+-- states of each patient's latest enrollment, read once
+DROP TEMPORARY TABLE IF EXISTS temp_onc_states;
+CREATE TEMPORARY TABLE temp_onc_states
+SELECT pp.patient_id, cast(ps.start_date AS date) start_date, ps.patient_state_id, pws.concept_id
+FROM ltst_prog_stats l
+INNER JOIN patient_program pp ON pp.patient_program_id = l.patient_program_id
+INNER JOIN patient_state ps ON pp.patient_program_id =ps.patient_program_id 
+INNER JOIN program_workflow_state pws ON pws.program_workflow_state_id =ps.state 
+WHERE pp.program_id = @prog_id
 AND pp.voided = 0
 AND ps.voided = 0
-AND pws.concept_id IN (@treatment_10364, @treatment_10359)
-ORDER BY cast(ps.start_date AS date) DESC, ps.patient_state_id DESC
+AND pws.concept_id IN (@status_11582, @status_11583, @status_1345, @status_2224, @treatment_10364, @treatment_10359);
+CREATE INDEX temp_onc_states_pi ON temp_onc_states(patient_id, start_date, patient_state_id);
+
+UPDATE oncology_monthly_summary tgt
+SET latest_oncology_program_status = (
+SELECT concept_name(s.concept_id ,'en')
+FROM temp_onc_states s
+WHERE s.patient_id = tgt.patient_id
+AND s.concept_id IN (@status_11582, @status_11583, @status_1345, @status_2224)
+ORDER BY s.start_date DESC, s.patient_state_id DESC
 LIMIT 1 );
 
--- Latest Stage
 UPDATE oncology_monthly_summary tgt
-SET latest_stage = (
-SELECT value_coded_name(o.obs_id,'en')
-FROM obs o
-WHERE o.encounter_id IN (SELECT encounter_id FROM ltst_trt_enc) 
-AND o.person_id  =tgt.patient_id
-AND o.concept_id = concept_from_mapping('PIH','10373')
-AND o.voided =0
-ORDER BY o.obs_id DESC
-LIMIT 1
-);
+SET latest_oncology_treatment_status = (
+SELECT concept_name(s.concept_id ,'en')
+FROM temp_onc_states s
+WHERE s.patient_id = tgt.patient_id
+AND s.concept_id IN (@treatment_10364, @treatment_10359)
+ORDER BY s.start_date DESC, s.patient_state_id DESC
+LIMIT 1 );
 
--- Latest Consult Note
+-- Latest Stage: latest entered stage obs of the latest treatment plan encounter
+set @c_pih_10373 = concept_from_mapping('PIH','10373');
 UPDATE oncology_monthly_summary tgt
-SET latest_consult_note = (
-SELECT value_text
-FROM obs o
-WHERE o.encounter_id IN (SELECT encounter_id FROM ltst_int_enc) 
-AND o.person_id  =tgt.patient_id
-AND o.concept_id = concept_from_mapping('PIH','10578')
-AND o.voided =0
-ORDER BY o.obs_id DESC
-LIMIT 1
-);
+INNER JOIN (SELECT o.person_id, max(o.obs_id) obs_id
+            FROM ltst_trt_enc l INNER JOIN obs o ON o.encounter_id = l.encounter_id
+            WHERE o.concept_id = @c_pih_10373 AND o.voided = 0
+            GROUP BY o.person_id) x ON x.person_id = tgt.patient_id
+INNER JOIN obs o ON o.obs_id = x.obs_id
+SET tgt.latest_stage = concept_name(o.value_coded, @locale);
+
+-- Latest Consult Note: latest entered note of the latest intake encounter
+set @c_pih_10578 = concept_from_mapping('PIH','10578');
+UPDATE oncology_monthly_summary tgt
+INNER JOIN (SELECT o.person_id, max(o.obs_id) obs_id
+            FROM ltst_int_enc l INNER JOIN obs o ON o.encounter_id = l.encounter_id
+            WHERE o.concept_id = @c_pih_10578 AND o.voided = 0
+            GROUP BY o.person_id) x ON x.person_id = tgt.patient_id
+INNER JOIN obs o ON o.obs_id = x.obs_id
+SET tgt.latest_consult_note = o.value_text;
 
 SELECT 
 DATE_SUB(@date, INTERVAL DAYOFMONTH(@date)-1 DAY) report_month,
