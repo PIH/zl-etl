@@ -368,6 +368,7 @@ SET t.hypertension =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id = @diagnosis
 			GROUP BY person_id
 );
 
@@ -394,6 +395,7 @@ SET t.asthma =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id = @diagnosis
 			GROUP BY person_id
 );
 
@@ -413,6 +415,7 @@ SET t.sickle_cell =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id = @diagnosis
 			GROUP BY person_id
 );
 
@@ -430,6 +433,7 @@ SET t.copd =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id = @diagnosis
 			GROUP BY person_id
 );
 
