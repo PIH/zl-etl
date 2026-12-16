@@ -10,6 +10,7 @@ create temporary table temp_ED_Triage
 (
 patient_id               int,
 encounter_id             int,
+creator                  int,
 date_entered 			    date,
 user_entered 			    varchar(100),
 visit_id                 int,
@@ -57,14 +58,33 @@ index_asc                int,
 index_desc               int        
 );
 
-insert into temp_ED_Triage (patient_id, encounter_id, visit_id, location_id, Triage_datetime, date_entered, user_entered)
-select e.patient_id, e.encounter_id, e.visit_id, e.location_id, e.encounter_datetime, e.date_created, encounter_creator_name(e.encounter_id)
+insert into temp_ED_Triage (patient_id, encounter_id, visit_id, location_id, Triage_datetime, date_entered, creator)
+select e.patient_id, e.encounter_id, e.visit_id, e.location_id, e.encounter_datetime, e.date_created, e.creator
 from encounter e
 where e.encounter_type = @EDTriageEnc and e.voided = 0
 ;
 -- Why: about 35 UPDATEs below join obs to this table by encounter_id. Without this index, MySQL 8.4 reads the
 -- obs first and scans this whole table for each one (lacolline: one UPDATE 0.5 s on 5.6, 30 s on 8.4).
 create index temp_ED_Triage_ei on temp_ED_Triage(encounter_id);
+
+-- user entered, as encounter_creator_name()
+-- user names as person_name_of_user(): the user's non-voided names, preferred then latest created then highest id
+drop temporary table if exists temp_ed_user_names;
+create temporary table temp_ed_user_names
+(person_name_id int primary key, user_id int, preferred tinyint(1), date_created datetime, given_name varchar(50), family_name varchar(50),
+ index temp_ed_user_names_pick (user_id, preferred, date_created, person_name_id))
+select pn.person_name_id, u.user_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0
+  and u.user_id in (select creator from temp_ED_Triage);
+drop temporary table if exists temp_ed_users;
+create temporary table temp_ed_users (creator int primary key, user_entered varchar(100))
+select distinct creator from temp_ED_Triage;
+update temp_ed_users t set t.user_entered = left((select concat(n.given_name, ' ', n.family_name) from temp_ed_user_names n where n.user_id = t.creator order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1), 100);
+update temp_ED_Triage t
+inner join temp_ed_users u on u.creator = t.creator
+set t.user_entered = u.user_entered;
 
 -- patient level info
 DROP TEMPORARY TABLE IF EXISTS temp_ed_patient;
@@ -83,24 +103,109 @@ select distinct patient_id from temp_ED_Triage;
 create index temp_ed_patient_pi on temp_ed_patient(patient_id);
 
 -- Dossier number
-UPDATE temp_ed_patient SET dossier_id = DOSID(patient_id);
+-- dossier numbers as dosId(): non-voided, preferred then earliest created then lowest id
+drop temporary table if exists temp_ed_dos_ids;
+create temporary table temp_ed_dos_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_ed_dos_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566'
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_ed_patient);
+UPDATE temp_ed_patient t SET t.dossier_id = (select i.identifier from temp_ed_dos_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
 
 -- zlemr_id
-UPDATE temp_ed_patient SET zlemr_id = ZLEMR(patient_id);
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_ed_emr_ids;
+create temporary table temp_ed_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_ed_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_ed_patient);
+UPDATE temp_ed_patient t SET t.zlemr_id = (select i.identifier from temp_ed_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- unknown patient
-UPDATE temp_ed_patient SET unknown_patient = unknown_patient(patient_id);
+-- unknown patients as unknown_patient(): a non-voided 'Unknown patient' attribute
+drop temporary table if exists temp_ed_unknown;
+create temporary table temp_ed_unknown (person_id int primary key)
+select distinct a.person_id
+from person_attribute a
+inner join person_attribute_type pat on pat.person_attribute_type_id = a.person_attribute_type_id
+where pat.name = 'Unknown patient'
+  and a.voided = 0
+  and a.person_id in (select patient_id from temp_ed_patient);
+UPDATE temp_ed_patient t
+inner join temp_ed_unknown u on u.person_id = t.patient_id
+SET t.unknown_patient = u.person_id;
+
+-- location registered, as loc_registered(): location of the first (lowest id) non-voided registration encounter
+SELECT encounter_type_id into @registration_enc_type from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6';
+drop temporary table if exists temp_ed_registration;
+create temporary table temp_ed_registration (patient_id int primary key, encounter_id int)
+select e.patient_id, min(e.encounter_id) as encounter_id
+from encounter e
+where e.encounter_type = @registration_enc_type
+  and e.voided = 0
+  and e.patient_id in (select patient_id from temp_ed_patient)
+group by e.patient_id;
+
+UPDATE temp_ed_patient t
+inner join temp_ed_registration r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+inner join location l on l.location_id = e.location_id
+SET t.loc_registered = l.name;
 
 
 update temp_ED_Triage t
 inner join temp_ed_patient p on p.patient_id = t.patient_id
 set t.dossier_id = p.dossier_id,
 	t.zlemr_id = p.zlemr_id,
-	t.unknown_patient = p.unknown_patient;
+	t.unknown_patient = p.unknown_patient,
+	t.loc_registered = p.loc_registered;
 
 
 -- Provider
-UPDATE temp_ED_Triage SET provider = PROVIDER(encounter_id);
+-- provider (as provider()): the encounter's first non-voided encounter_provider (lowest id) whose provider
+-- has a non-voided name, named by that person's lowest non-voided person_name_id
+drop temporary table if exists temp_ed_provider;
+create temporary table temp_ed_provider (encounter_id int primary key, encounter_provider_id int, person_id int, provider_name varchar(255));
+insert into temp_ed_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and ep.encounter_id in (select encounter_id from temp_ED_Triage)
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_ed_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+create index temp_ed_provider_pi on temp_ed_provider(person_id);
+
+drop temporary table if exists temp_ed_provider_name;
+create temporary table temp_ed_provider_name (person_id int primary key, person_name_id int)
+select pn.person_id, min(pn.person_name_id) as person_name_id
+from person_name pn
+where pn.voided = 0
+and pn.person_id in (select person_id from temp_ed_provider)
+group by pn.person_id;
+
+update temp_ed_provider p
+inner join temp_ed_provider_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
+update temp_ED_Triage t
+inner join temp_ed_provider p on p.encounter_id = t.encounter_id
+set t.provider = p.provider_name;
 
 -- encounter location
 create index temp_ED_Triage_li on temp_ED_Triage(location_id);
@@ -110,9 +215,6 @@ update temp_ED_Triage t
 inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
-
--- location registered
-UPDATE temp_ED_Triage SET loc_registered = loc_registered(patient_id);
 
 -- ED Visit Start Datetime
 UPDATE temp_ED_Triage t
