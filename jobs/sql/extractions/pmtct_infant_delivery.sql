@@ -47,9 +47,142 @@ where program_id = @eidProgram
 and voided = 0
 ;
 
--- current age, category
-update temp_eid t 
-set infant_age_in_months = current_age_in_months(patient_id);
+-- values per patient, from grouped passes and one obs copy (P6)
+drop temporary table if exists temp_eid_patient;
+create temporary table temp_eid_patient
+(
+patient_id int primary key,
+zlemr varchar(50),
+infant_age_in_months int,
+hiv_rapid_test_obs int,
+pcr_test_obs int,
+delivery_with_partograph_obs int,
+maternity_clinic_type_obs int,
+health_facility_obs int,
+breastfeeding_status_obs int,
+art_start_date date,
+is_active_on_art boolean,
+latest_disp_encounter_id int,
+next_dispensing_date date
+);
+insert into temp_eid_patient (patient_id)
+select distinct patient_id from temp_eid;
+
+-- current age
+update temp_eid_patient t
+inner join person p on p.person_id = t.patient_id
+set t.infant_age_in_months = TIMESTAMPDIFF(MONTH, p.birthdate, now());
+
+-- zl emr id, picked as zlemr() does
+drop temporary table if exists temp_eid_ids;
+create temporary table temp_eid_ids (patient_id int, identifier varchar(50), preferred tinyint, date_created datetime, patient_identifier_id int,
+  index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+inner join temp_eid_patient p on p.patient_id = i.patient_id
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+and i.voided = 0;
+
+update temp_eid_patient p
+set zlemr = (select i.identifier from temp_eid_ids i where i.patient_id = p.patient_id
+             order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+
+-- the patients' obs for the questions below, copied once; latest per question as latestObs() picks it
+set @c_pih_13135 = concept_from_mapping('PIH','13135');
+set @c_pih_1030 = concept_from_mapping('PIH','1030');
+set @c_pih_13964 = concept_from_mapping('PIH','13964');
+set @c_ciel_164851 = concept_from_mapping('CIEL','164851');
+set @c_ciel_163529 = concept_from_mapping('CIEL','163529');
+set @c_ciel_1151 = concept_from_mapping('CIEL','1151');
+drop temporary table if exists temp_eid_obs;
+create temporary table temp_eid_obs (obs_id int primary key, person_id int, concept_id int, obs_datetime datetime,
+  index (person_id, concept_id, obs_datetime, obs_id))
+select o.obs_id, o.person_id, o.concept_id, o.obs_datetime
+from obs o
+inner join temp_eid_patient p on p.patient_id = o.person_id
+where o.voided = 0
+and o.concept_id in (@c_pih_13135, @c_pih_1030, @c_pih_13964, @c_ciel_164851, @c_ciel_163529, @c_ciel_1151);
+
+update temp_eid_patient t
+set hiv_rapid_test_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_pih_13135
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+update temp_eid_patient t
+set pcr_test_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_pih_1030
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+update temp_eid_patient t
+set delivery_with_partograph_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_pih_13964
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+update temp_eid_patient t
+set maternity_clinic_type_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_ciel_164851
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+update temp_eid_patient t
+set health_facility_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_ciel_163529
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+update temp_eid_patient t
+set breastfeeding_status_obs = (select o.obs_id from temp_eid_obs o where o.person_id = t.patient_id and o.concept_id = @c_ciel_1151
+             order by o.obs_datetime desc, o.obs_id desc limit 1);
+
+-- art start date
+set @c_pih_11197 = concept_from_mapping('PIH','11197');
+update temp_eid_patient t
+inner join (select o.patient_id, min(ifnull(o.scheduled_date, o.date_activated)) as art_start_date
+            from orders o
+            where o.patient_id in (select e.patient_id from temp_eid e)
+            and o.order_reason = @c_pih_11197
+            group by o.patient_id) a on a.patient_id = t.patient_id
+set t.art_start_date = a.art_start_date;
+
+-- active on art
+update temp_eid_patient t
+set is_active_on_art = 1
+where exists (select 1 from orders o
+              where o.patient_id = t.patient_id and o.order_reason = @c_pih_11197
+              and ifnull(o.scheduled_date, o.date_activated) <= NOW()
+              and (ifnull(o.date_stopped, o.auto_expire_date) is null
+                   or (ifnull(o.date_stopped, o.auto_expire_date) > now())));
+
+-- next dispensing date, from the latest HIV dispensing encounter as latestEnc() picks it
+drop temporary table if exists temp_eid_disp;
+create temporary table temp_eid_disp (encounter_id int primary key, patient_id int, encounter_datetime datetime,
+  index (patient_id, encounter_datetime, encounter_id))
+select e.encounter_id, e.patient_id, e.encounter_datetime
+from encounter e
+inner join encounter_type et on et.encounter_type_id = e.encounter_type
+inner join temp_eid_patient p on p.patient_id = e.patient_id
+where e.voided = 0
+and find_in_set(et.name, @hivDispEncName);
+
+update temp_eid_patient t
+set latest_disp_encounter_id = (select d.encounter_id from temp_eid_disp d where d.patient_id = t.patient_id
+                                order by d.encounter_datetime desc, d.encounter_id desc limit 1);
+
+set @c_pih_5096 = concept_from_mapping('PIH','5096');
+drop temporary table if exists temp_eid_disp_obs;
+create temporary table temp_eid_disp_obs (obs_id int primary key, encounter_id int, value_datetime datetime, date_created datetime,
+  index (encounter_id, date_created, obs_id))
+select o.obs_id, o.encounter_id, o.value_datetime, o.date_created
+from obs o
+inner join temp_eid_patient p on p.latest_disp_encounter_id = o.encounter_id
+where o.voided = 0
+and o.concept_id = @c_pih_5096;
+
+update temp_eid_patient t
+set next_dispensing_date = date((select o.value_datetime from temp_eid_disp_obs o where o.encounter_id = t.latest_disp_encounter_id
+                                 order by o.date_created desc, o.obs_id desc limit 1));
+
+-- copy to the enrollment rows
+update temp_eid t
+inner join temp_eid_patient p on p.patient_id = t.patient_id
+set t.infant_age_in_months = p.infant_age_in_months,
+    t.hiv_rapid_test_obs = p.hiv_rapid_test_obs,
+    t.pcr_test_obs = p.pcr_test_obs,
+    t.delivery_with_partograph_obs = p.delivery_with_partograph_obs,
+    t.maternity_clinic_type_obs = p.maternity_clinic_type_obs,
+    t.health_facility_obs = p.health_facility_obs,
+    t.art_start_date = p.art_start_date,
+    t.is_active_on_art = p.is_active_on_art,
+    t.next_dispensing_date = p.next_dispensing_date;
 
 update temp_eid t 
 set age_cat_infant = 
@@ -61,90 +194,78 @@ end;
 
 -- hiv rapid testing info
 update temp_eid t
-set hiv_rapid_test_obs = latestObs(t.patient_id, concept_from_mapping('PIH','13135'),null );
+inner join obs o on o.obs_id = t.hiv_rapid_test_obs
+set t.hiv_rapid_test_date = o.obs_datetime;
+
+set @c_pih_1040 = concept_from_mapping('PIH','1040');
+drop temporary table if exists temp_eid_rapid_results;
+create temporary table temp_eid_rapid_results (obs_group_id int primary key, result text)
+select o.obs_group_id, group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ') as result
+from obs o
+inner join temp_eid_patient p on p.hiv_rapid_test_obs = o.obs_group_id
+where o.voided = 0
+and o.concept_id = @c_pih_1040
+group by o.obs_group_id;
 
 update temp_eid t
-set hiv_rapid_test_date = obs_date(t.hiv_rapid_test_obs);
-
-update temp_eid t
-set hiv_test_result = obs_from_group_id_value_coded_list(hiv_rapid_test_obs,'PIH','1040',@locale);
+inner join temp_eid_rapid_results r on r.obs_group_id = t.hiv_rapid_test_obs
+set t.hiv_test_result = r.result;
 
 -- pcr testing info
 update temp_eid t
-set pcr_test_obs = latestObs(t.patient_id, concept_from_mapping('PIH','1030'),null );
-
-update temp_eid t
-set pcr_test_date = obs_date(t.pcr_test_obs);
-
-update temp_eid t
 inner join obs o on o.obs_id = t.pcr_test_obs
-set pcr_result = concept_name(o.value_coded,@locale);
-
--- art start date
-update temp_eid t
-set art_start_date = 
-	(select min(ifnull(o.scheduled_date, o.date_activated)) from orders o
-	where o.patient_id  = t.patient_id
-	and o.order_reason = concept_from_mapping('PIH','11197'));
-
--- active on art
-update temp_eid t
-inner join orders o on o.patient_id = t.patient_id  and o.order_reason = concept_from_mapping('PIH','11197')
-	and ifnull(o.scheduled_date, o.date_activated) <= NOW()
-	and (ifnull(o.date_stopped, o.auto_expire_date) is null 
-		or (ifnull(o.date_stopped, o.auto_expire_date) > now()))
-set is_active_on_art = 1 
-;
+set t.pcr_test_date = o.obs_datetime,
+    t.pcr_result = concept_name(o.value_coded,@locale);
 
 -- is ltfu
-update temp_eid t 
-set next_dispensing_date = date(obs_value_datetime(latestEnc(patient_id, @hivDispEncName, null),'PIH','5096'));
-
 update temp_eid t 
 set is_LTFU = if(date_add(next_dispensing_date, interval 28 day) > CURRENT_DATE(),'0','1' ); 
 
 -- delivery with partograph
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_eid t
-set delivery_with_partograph_obs = latestObs(t.patient_id, concept_from_mapping('PIH','13964'), null);
-
-update temp_eid t
-set delivery_with_partograph = value_coded_as_boolean(delivery_with_partograph_obs);
+inner join obs o on o.obs_id = t.delivery_with_partograph_obs
+set t.delivery_with_partograph = case o.value_coded when @c_pih_yes then 1 when @c_pih_no then 0 end;
 
 -- maternity clinic type
 update temp_eid t
-set maternity_clinic_type_obs = latestObs(t.patient_id, concept_from_mapping('CIEL', '164851'), null);
-update temp_eid t
-set maternity_clinic_type = (select concept_name(value_coded, 'en') from obs where voided = 0 and obs_id = t.maternity_clinic_type_obs);
+inner join obs o on o.obs_id = t.maternity_clinic_type_obs and o.voided = 0
+set t.maternity_clinic_type = concept_name(o.value_coded, 'en');
 
 update temp_eid t
-set health_facility_obs = latestObs(t.patient_id, concept_from_mapping('CIEL', '163529'), null);
-update temp_eid t
-set health_facility = (select location_name(value_text) from obs where voided = 0 and obs_id = t.health_facility_obs);
+inner join obs o on o.obs_id = t.health_facility_obs and o.voided = 0
+left outer join location l on l.location_id = o.value_text
+set t.health_facility = l.name;
 
-update temp_eid t set t.breastfeeding_status = value_coded_name(latest_obs(t.patient_id, 'CIEL', '1151'), 'en');
+update temp_eid t
+inner join temp_eid_patient p on p.patient_id = t.patient_id
+inner join obs o on o.obs_id = p.breastfeeding_status_obs
+set t.breastfeeding_status = concept_name(o.value_coded, @locale);
 
 select  
-zlemr(patient_id),
-infant_age_in_months,
-age_cat_infant,
-eid_date_enrolled,
-eid_date_completed,
-mom_hiv_emr_id,
-mom_age_at_delivery,
-delivery_date,
-delivery_with_partograph,
-delivery_location_cat,
-maternity_clinic_type,
-breastfeeding_status,
-hiv_rapid_test_date,
-hiv_test_result,
-pcr_test_date,
-pcr_result,
-art_start_date,
-is_active_on_art,
-next_dispensing_date,
-is_LTFU,
+p.zlemr as "zlemr(patient_id)",
+t.infant_age_in_months,
+t.age_cat_infant,
+t.eid_date_enrolled,
+t.eid_date_completed,
+t.mom_hiv_emr_id,
+t.mom_age_at_delivery,
+t.delivery_date,
+t.delivery_with_partograph,
+t.delivery_location_cat,
+t.maternity_clinic_type,
+t.breastfeeding_status,
+t.hiv_rapid_test_date,
+t.hiv_test_result,
+t.pcr_test_date,
+t.pcr_result,
+t.art_start_date,
+t.is_active_on_art,
+t.next_dispensing_date,
+t.is_LTFU,
 1 "is_exposed",
-is_lab_specimen_rejected,
-health_facility
-from temp_eid;
+t.is_lab_specimen_rejected,
+t.health_facility
+from temp_eid t
+left outer join temp_eid_patient p on p.patient_id = t.patient_id;
