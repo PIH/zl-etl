@@ -347,15 +347,32 @@ inner join temp_patient_index_desc tpid on tpid.order_id = t.order_id
 set index_descending_patient = tpid.index_desc;
 */
 -- regimen line original
--- for the most current line (index_descending_category = 1) it uses the ART line from the first entry (index_ascending_category = 1)
-drop temporary table if exists dup_HIV_regimens;
-CREATE TEMPORARY TABLE dup_HIV_regimens SELECT * FROM temp_HIV_regimens;
+-- for the most current ART order (latest start_date, then order_id) it uses the ART line of the patient's first ART
+-- order (earliest start_date, then order_id). The index_*_category columns it used are only filled downstream, so
+-- the first and latest orders are found here.
+drop temporary table if exists temp_art_orders;
+create temporary table temp_art_orders (patient_id int, start_date datetime, order_id int, art_treatment_line varchar(255),
+  index (patient_id, start_date, order_id), index (order_id));
+insert into temp_art_orders (patient_id, start_date, order_id, art_treatment_line)
+select patient_id, start_date, order_id, art_treatment_line from temp_HIV_regimens where drug_category = 'ART';
+
+drop temporary table if exists temp_art_first_last;
+create temporary table temp_art_first_last (patient_id int primary key, first_order_id int, last_order_id int);
+insert into temp_art_first_last (patient_id)
+select distinct patient_id from temp_HIV_regimens where drug_category = 'ART';
+
+update temp_art_first_last f
+set f.first_order_id = (select a.order_id from temp_art_orders a where a.patient_id = f.patient_id
+                        order by a.start_date asc, a.order_id asc limit 1);
+update temp_art_first_last f
+set f.last_order_id = (select a.order_id from temp_art_orders a where a.patient_id = f.patient_id
+                       order by a.start_date desc, a.order_id desc limit 1);
 
 update temp_HIV_regimens t
-inner join dup_HIV_regimens d on d.patient_id = t.patient_id and d.drug_category = t.drug_category 
-  and d.index_ascending_category = 1
-set t.regimen_line_original = d.art_treatment_line
-where t.index_descending_category = 1 and t.drug_category = 'ART';
+inner join temp_art_first_last f on f.last_order_id = t.order_id
+inner join temp_art_orders a on a.order_id = f.first_order_id
+set t.regimen_line_original = a.art_treatment_line
+where t.drug_category = 'ART';
 
 -- emr ids once per patient
 drop temporary table if exists temp_emrids;
