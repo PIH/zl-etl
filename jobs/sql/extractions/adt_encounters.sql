@@ -50,7 +50,7 @@ UPDATE adt_encounters t
 INNER JOIN encounter_type et ON et.encounter_type_id = t.encounter_type
 SET t.encounter_type_name = et.name;
 
--- user entered (encounter_creator_name()), looked up once per user
+-- user entered (encounter_creator_name()), picked once per user
 drop temporary table if exists temp_adt_users;
 create temporary table temp_adt_users
 (
@@ -61,7 +61,28 @@ insert into temp_adt_users (user_id)
 select distinct e.creator
 from adt_encounters t
 inner join encounter e on e.encounter_id = t.encounter_id;
-update temp_adt_users set user_name = person_name_of_user(user_id);
+-- user names as person_name_of_user(): candidate names copied once, then picked per user in its order
+drop temporary table if exists temp_adt_user_names;
+create temporary table temp_adt_user_names
+(
+ user_id        int(11),
+ person_name_id int(11),
+ preferred      tinyint(1),
+ date_created   datetime,
+ given_name     varchar(50),
+ family_name    varchar(50),
+ index temp_adt_user_names_u (user_id)
+);
+insert into temp_adt_user_names
+select u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0
+where u.user_id in (select user_id from temp_adt_users);
+
+update temp_adt_users t
+set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_adt_user_names n
+                   where n.user_id = t.user_id
+                   order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 UPDATE adt_encounters t
 INNER JOIN encounter e ON e.encounter_id = t.encounter_id
@@ -106,7 +127,7 @@ UPDATE adt_encounters t
 INNER JOIN temp_adt_provider p ON p.encounter_id = t.encounter_id
 SET t.provider = p.provider_name;
 
--- emr id, looked up once per patient
+-- emr id, picked once per patient
 drop temporary table if exists temp_adt_emrids;
 create temporary table temp_adt_emrids
 (
@@ -115,7 +136,31 @@ create temporary table temp_adt_emrids
 );
 insert into temp_adt_emrids (patient_id)
 select distinct patient_id from adt_encounters;
-update temp_adt_emrids set emr_id = patient_identifier(patient_id, @emr_identifier_type);
+set @emr_id_type_id = (select patient_identifier_type_id from patient_identifier_type
+    where name = @emr_identifier_type or uuid = @emr_identifier_type order by patient_identifier_type_id limit 1);
+-- candidate identifiers of the job's patients, picked per patient below in patient_identifier()'s /
+-- dosid()'s own order (P6: one read of patient_identifier, then picks from an indexed temp table)
+drop temporary table if exists temp_adt_ids;
+create temporary table temp_adt_ids
+(
+ patient_identifier_id int(11) primary key,
+ patient_id            int(11),
+ identifier_type       int(11),
+ identifier            varchar(50),
+ preferred             tinyint(1),
+ date_created          datetime,
+ index temp_adt_ids_pt (patient_id, identifier_type)
+);
+insert into temp_adt_ids
+select i.patient_identifier_id, i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join temp_adt_emrids pts on pts.patient_id = i.patient_id
+where i.voided = 0
+and i.identifier_type in (@emr_id_type_id);
+
+-- as patient_identifier()
+update temp_adt_emrids t set t.emr_id = (select i.identifier from temp_adt_ids i where i.patient_id = t.patient_id and i.identifier_type = @emr_id_type_id
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 UPDATE adt_encounters t
 INNER JOIN temp_adt_emrids i ON i.patient_id = t.patient_id
