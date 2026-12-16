@@ -161,6 +161,8 @@ SELECT encounter_id, concept_id, value_coded, MAX(obs_id) AS obs_id FROM temp_ob
 UPDATE temp_obgyn_visit t 
 SET mch_program_id = patient_program_id_from_encounter(patient_id, @mch_program, encounter_id);
                       
+-- the findings (CIEL 1628) of non-voided CIEL 1633 groups (each group holds 1628 = the finding and 1729 = Yes)
+set @c_ciel_1628 = concept_from_mapping('CIEL','1628');
 UPDATE temp_obgyn_visit t 
 SET 
     previous_history = (SELECT 
@@ -171,12 +173,13 @@ SET
         WHERE
            --  o.voided = 0
                 t.encounter_id = o.encounter_id
-                AND o.value_coded <> 1
+                AND o.concept_id = @c_ciel_1628
                 AND obs_group_id IN (SELECT 
                     obs_id
                 FROM
                     obs
                 WHERE
+                    voided = 0 AND
                     concept_id = CONCEPT_FROM_MAPPING('CIEL', '1633')));
 
 set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
