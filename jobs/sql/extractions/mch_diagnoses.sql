@@ -58,6 +58,7 @@ create temporary table temp_mch_diagnoses
 );
 
 -- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
+SET @c_pih_visit_diagnoses = concept_from_mapping('PIH','Visit Diagnoses');
 SET @diagnosis = concept_from_mapping('PIH','DIAGNOSIS');
 SET @diagnosis_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
 insert into temp_mch_diagnoses (
@@ -75,27 +76,41 @@ coded,
 retrospective
 )
 select 
-person_id,
-encounter_id,
-obs_id,
-obs_group_id,
-obs_datetime,
-encounter_type_name(encounter_id),
-date_created,
-value_coded,
+o.person_id,
+o.encounter_id,
+o.obs_id,
+o.obs_group_id,
+o.obs_datetime,
+et.name,
+o.date_created,
+o.value_coded,
 if(o.value_coded is null, o.value_text, concept_name(o.value_coded,'en')),
 concept_name(o.value_coded,'fr'),
 if(o.value_coded is null, 0,1),
-if(TIMESTAMPDIFF(MINUTE, obs_datetime, date_created) > 30, @yes, @non)
+if(TIMESTAMPDIFF(MINUTE, o.obs_datetime, o.date_created) > 30, @yes, @non)
 from obs o
+inner join obs g on g.obs_id = o.obs_group_id and g.voided = 0 and g.concept_id = @c_pih_visit_diagnoses
+inner join encounter e on e.encounter_id = o.encounter_id and e.voided = 0 and e.encounter_type in (@mch_encounter, @obgyn_encounter)
+left outer join encounter_type et on et.encounter_type_id = e.encounter_type and et.retired = 0
 where 
-concept_id IN (@diagnosis, @diagnosis_non_coded)
-and obs_group_id in (select obs_id from obs o1 where voided = 0 and concept_id = concept_from_mapping('PIH','Visit Diagnoses'))
-and encounter_id in (select encounter_id from encounter e where voided = 0 and encounter_type in (@mch_encounter, @obgyn_encounter));
+o.concept_id IN (@diagnosis, @diagnosis_non_coded)
+order by o.obs_id;
 
-update temp_mch_diagnoses tm set emr_id = zlemr(patient_id);
-update temp_mch_diagnoses tm set visit_id = (select visit_id from encounter e where e.voided = 0 and tm.encounter_id = e.encounter_id);
-update temp_mch_diagnoses tm set location_id = (select location_id from encounter e where e.voided = 0 and tm.encounter_id = e.encounter_id);
+create index temp_mch_diagnoses_ei on temp_mch_diagnoses(encounter_id);
+create index temp_mch_diagnoses_pi on temp_mch_diagnoses(patient_id);
+create index temp_mch_diagnoses_ogi on temp_mch_diagnoses(obs_group_id);
+
+-- emr id once per patient
+drop temporary table if exists temp_mch_diagnoses_emrids;
+create temporary table temp_mch_diagnoses_emrids (patient_id int primary key, emr_id varchar(50));
+insert into temp_mch_diagnoses_emrids (patient_id) select distinct patient_id from temp_mch_diagnoses;
+update temp_mch_diagnoses_emrids set emr_id = zlemr(patient_id);
+update temp_mch_diagnoses tm inner join temp_mch_diagnoses_emrids i on i.patient_id = tm.patient_id set tm.emr_id = i.emr_id;
+
+update temp_mch_diagnoses tm
+inner join encounter e on e.voided = 0 and tm.encounter_id = e.encounter_id
+set tm.visit_id = e.visit_id,
+    tm.location_id = e.location_id;
 
 create index temp_mch_diagnoses_li on temp_mch_diagnoses(location_id);
 -- Sets encounter_location from the encounter's location.
@@ -104,18 +119,71 @@ update temp_mch_diagnoses t
 inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
-update temp_mch_diagnoses set entered_by = encounter_creator_name(encounter_id);
-update temp_mch_diagnoses set provider = provider(encounter_id);
+-- entered_by: the encounter creator's name (as encounter_creator_name()), once per user
+drop temporary table if exists temp_mch_diagnoses_users;
+create temporary table temp_mch_diagnoses_users (user_id int primary key, user_name text);
+insert into temp_mch_diagnoses_users (user_id)
+select distinct e.creator from temp_mch_diagnoses t inner join encounter e on e.encounter_id = t.encounter_id;
+update temp_mch_diagnoses_users set user_name = person_name_of_user(user_id);
+update temp_mch_diagnoses t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join temp_mch_diagnoses_users u on u.user_id = e.creator
+set t.entered_by = u.user_name;
 
-update temp_mch_diagnoses t set t.dx_order = (select concept_name(o.value_coded, @locale) 
-from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','7537') and t.obs_group_id = o.obs_group_id
-);
+-- provider: as provider(), the first non-voided encounter provider (by encounter_provider_id) that has a
+-- non-voided name, named by that person's first non-voided name; once per encounter
+drop temporary table if exists temp_mch_diagnoses_provider;
+create temporary table temp_mch_diagnoses_provider (encounter_id int primary key, encounter_provider_id int, provider_name varchar(255));
+insert into temp_mch_diagnoses_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join (select distinct encounter_id from temp_mch_diagnoses) t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+update temp_mch_diagnoses_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.provider_name = (select concat(pn.given_name, ' ', pn.family_name) from person_name pn
+                       where pn.person_id = pv.person_id and pn.voided = 0 order by pn.person_name_id limit 1);
+update temp_mch_diagnoses t
+inner join temp_mch_diagnoses_provider p on p.encounter_id = t.encounter_id
+set t.provider = p.provider_name;
 
-update temp_mch_diagnoses t set t.certainty = (select concept_name(o.value_coded, @locale) 
-from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','1379') and t.obs_group_id = o.obs_group_id
-);
+-- order and certainty: the diagnosis groups' obs read once, the latest entered (highest obs_id) per group and
+-- question (as diagnoses.sql does)
+set @c_pih_7537 = concept_from_mapping('PIH','7537');
+set @c_pih_1379 = concept_from_mapping('PIH','1379');
+drop temporary table if exists temp_mch_dx_group_obs;
+create temporary table temp_mch_dx_group_obs
+select o.obs_group_id, o.concept_id, max(o.obs_id) as obs_id
+from obs o
+inner join (select distinct obs_group_id from temp_mch_diagnoses) t on t.obs_group_id = o.obs_group_id
+where o.voided = 0
+and o.concept_id in (@c_pih_7537, @c_pih_1379)
+group by o.obs_group_id, o.concept_id;
+create index temp_mch_dx_group_obs_gc on temp_mch_dx_group_obs(obs_group_id, concept_id);
 
-update temp_mch_diagnoses set icd10_code = retrieveicd10(diagnosis_concept);
+update temp_mch_diagnoses t
+inner join temp_mch_dx_group_obs l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_7537
+inner join obs o on o.obs_id = l.obs_id
+set t.dx_order = concept_name(o.value_coded, @locale);
+
+update temp_mch_diagnoses t
+inner join temp_mch_dx_group_obs l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_1379
+inner join obs o on o.obs_id = l.obs_id
+set t.certainty = concept_name(o.value_coded, @locale);
+
+-- ICD-10 codes once per diagnosis concept
+drop temporary table if exists temp_mch_dx_concept;
+create temporary table temp_mch_dx_concept (diagnosis_concept int primary key, icd10_code varchar(255));
+insert into temp_mch_dx_concept (diagnosis_concept)
+select distinct diagnosis_concept from temp_mch_diagnoses where diagnosis_concept is not null;
+update temp_mch_dx_concept set icd10_code = retrieveicd10(diagnosis_concept);
+update temp_mch_diagnoses t
+inner join temp_mch_dx_concept c on c.diagnosis_concept = t.diagnosis_concept
+set t.icd10_code = c.icd10_code;
 
 -- Categories
 -- Abortion
