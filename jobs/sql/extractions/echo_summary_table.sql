@@ -305,6 +305,7 @@ AND patient_id=t.patient_id);
 -- ############### dm1, dm2 #################################################################
 set @type_1_diabetes = concept_from_mapping ('PIH','6691');
 set @diagnosis = concept_from_mapping ('PIH','3064');
+set @ncd_type = concept_from_mapping('PIH','10529'); -- NCD type on the NCD forms
 set @diabetes_set = concept_from_mapping ('PIH','11501');
 set @type_2_diabetes = concept_from_mapping ('PIH','6692');
 set @type_2_diabetes_oral_hypoglycemic = concept_from_mapping ('PIH','12228');
@@ -368,7 +369,7 @@ SET t.hypertension =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
-			AND o.concept_id = @diagnosis
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -395,7 +396,7 @@ SET t.asthma =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
-			AND o.concept_id = @diagnosis
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -415,7 +416,7 @@ SET t.sickle_cell =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
-			AND o.concept_id = @diagnosis
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -433,7 +434,7 @@ SET t.copd =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
-			AND o.concept_id = @diagnosis
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
