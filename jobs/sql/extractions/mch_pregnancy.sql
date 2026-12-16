@@ -62,11 +62,10 @@ set @c_pih_anc_visit = concept_from_mapping('PIH', 'ANC VISIT');
 
 -- Return latest encounters for antenatal visit
 -- pregnancy_id numbers the rows 1..n (auto increment), in the order of the insert: encounter_id, then obs_id
-INSERT INTO temp_mch_pregnancy (encounter_id, patient_id, emr_id)
+INSERT INTO temp_mch_pregnancy (encounter_id, patient_id)
 SELECT
     o.encounter_id,
-    o.person_id,
-    ZLEMR(o.person_id)
+    o.person_id
 -- The latest encounters are a join, not "encounter_id IN (...)": MySQL 8 runs that IN as a dependent
 -- subquery, grouping all the MCH encounters again for each obs row (minutes on Hinche instead of seconds).
 FROM obs o
@@ -83,6 +82,22 @@ ORDER BY o.encounter_id, o.obs_id;
 
 CREATE INDEX temp_mch_pregnancy_eid ON temp_mch_pregnancy(encounter_id);
 CREATE INDEX temp_mch_pregnancy_pid ON temp_mch_pregnancy(patient_id);
+
+-- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+drop temporary table if exists temp_mch_pregnancy_emrids;
+create temporary table temp_mch_pregnancy_emrids (patient_id int primary key, patient_identifier_id int);
+insert into temp_mch_pregnancy_emrids (patient_id, patient_identifier_id)
+select t.patient_id,
+    (select i.patient_identifier_id from patient_identifier i
+     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
+from (select distinct patient_id as patient_id from temp_mch_pregnancy) t;
+
+update temp_mch_pregnancy x
+inner join temp_mch_pregnancy_emrids p on p.patient_id = x.patient_id
+inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
+set x.emr_id = i.identifier;
 
 -- the MCH enrollment active on the encounter date, as patient_program_id_from_encounter() picks it:
 -- candidate enrollments once, then the latest enrolled per encounter
