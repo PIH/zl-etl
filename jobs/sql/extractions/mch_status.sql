@@ -66,11 +66,25 @@ patient_id IN (
                       AND a.value = 'true' AND t.name = 'Test Patient'
                );
 
-UPDATE temp_mch_status t
-SET t.emr_id = zlemr(t.patient_id);
+-- emr id once per patient, not per state row
+DROP TEMPORARY TABLE IF EXISTS temp_mch_status_emrids;
+CREATE TEMPORARY TABLE temp_mch_status_emrids
+(
+    patient_id  INT(11) PRIMARY KEY,
+    emr_id      VARCHAR(50)
+);
+INSERT INTO temp_mch_status_emrids (patient_id)
+SELECT DISTINCT patient_id FROM temp_mch_status;
+
+UPDATE temp_mch_status_emrids SET emr_id = zlemr(patient_id);
 
 UPDATE temp_mch_status t
-SET t.enrollment_location = LOCATION_NAME(location_id);
+INNER JOIN temp_mch_status_emrids e ON e.patient_id = t.patient_id
+SET t.emr_id = e.emr_id;
+
+UPDATE temp_mch_status t
+INNER JOIN location l ON l.location_id = t.location_id
+SET t.enrollment_location = l.name;
 
 UPDATE temp_mch_status t
 inner join program_workflow_state pws on pws.program_workflow_state_id = t.state_id
