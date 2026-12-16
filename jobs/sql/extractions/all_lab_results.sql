@@ -302,8 +302,21 @@ set result =
 		else value_text
 	end;
 
-update temp_labresults ts
-set LOINC = RETRIEVECONCEPTMAPPING(test_concept_id,'LOINC');
+-- LOINC codes, as retrieveConceptMapping(): the test's SAME-AS LOINC terms, once per test concept
+drop temporary table if exists temp_lab_loinc;
+create temporary table temp_lab_loinc (concept_id int primary key, loinc varchar(255))
+select crm.concept_id, group_concat(distinct crt.code order by crt.code separator ' | ') as loinc
+from concept_reference_map crm
+inner join concept_reference_term crt on crt.concept_reference_term_id = crm.concept_reference_term_id and crt.retired = 0
+inner join concept_reference_source crs on crs.concept_source_id = crt.concept_source_id and crs.retired = 0 and crs.name = 'LOINC'
+inner join concept_map_type cmt on cmt.concept_map_type_id = crm.concept_map_type_id
+  and cmt.uuid = '35543629-7d8c-11e1-909d-c80aa9edcf4e' -- 'SAME-AS'
+where crm.concept_id in (select test_concept_id from temp_labresults)
+group by crm.concept_id;
+
+update temp_labresults t
+inner join temp_lab_loinc l on l.concept_id = t.test_concept_id
+set t.LOINC = l.loinc;
 
 UPDATE temp_labresults t
 INNER JOIN concept_numeric cu ON cu.concept_id = t.test_concept_id
