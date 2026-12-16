@@ -1,9 +1,5 @@
 
 SELECT encounter_type_id into @EDTriageEnc from encounter_type where uuid = '74cef0a6-2801-11e6-b67b-9e71128cae77';
-SELECT encounter_type_id into @consEnc from encounter_type where uuid = '92fd09b4-5335-4f7e-9f63-b2a663fd09a6';
-SELECT name into @consEncName from encounter_type where uuid = '92fd09b4-5335-4f7e-9f63-b2a663fd09a6';
-select form_id into @consForm from form where uuid = 'a3fc5c38-eb32-11e2-981f-96c0fcb18276';
-select form_id into @edNoteForm from form where uuid = '793915d6-f8d9-11e2-8ff2-fd54ab5fdb2a';
 
 SET @partition = '${partitionNum}';
 
@@ -57,8 +53,6 @@ Glucose_Value            double,
 Paracetamol_dose         double,       
 Treatment_Administered   text,         
 Wait_Minutes             double,       
-EDNote_encounter_id      int,         
-Consult_encounter_id     int,
 index_asc                int,
 index_desc               int        
 );
@@ -356,51 +350,6 @@ inner join
    group by o.encounter_id) et on et.encounter_id = t.encounter_id 
 set t.Treatment_Administered = et.treatments
 ;
-
--- The following statements gather information on the last consult (non-ED note) from the ED triage visit
-set @diagnosis = concept_from_mapping('CIEL', '1284');
-
-update temp_ED_Triage t
-set Consult_encounter_id = latestEncForminVisit(patient_id, @consEncName,visit_id, @consForm,null);
-
-drop temporary table if exists temp_cons_obs;
-create temporary table temp_cons_obs
-select o.obs_id, o.encounter_id, concept_name(o.value_coded,@locale) "dx_name", o.obs_datetime,  count(o2.obs_id) "index_asc"
-from temp_ED_Triage t
-inner join obs o on o.concept_id = @diagnosis 
-	and o.encounter_id  = t.Consult_encounter_id 
-	and o.voided = 0
-inner join obs o2 on o2.encounter_id  = o.encounter_id 
-	and o2.voided = 0
-	and o2.concept_id = @diagnosis
-	and o2.obs_id <= o.obs_id 
-group by o.obs_id, o.encounter_id, o.value_coded, o.obs_datetime 
-order by o.encounter_id, o.obs_datetime , o.obs_id 	
-;
-
-create index temp_cons_obs_ei on temp_cons_obs(encounter_id);
-
--- The following statements gather information on the last ED note from the ED triage visit
-update temp_ED_Triage t
-set EDNote_encounter_id = latestEncForminVisit(patient_id, @consEncName,visit_id, @edNoteForm,null);
-
-drop temporary table if exists temp_ed_obs;
-create temporary table temp_ed_obs
-select o.obs_id, o.encounter_id, concept_name(o.value_coded,@locale) "dx_name", o.obs_datetime,  count(o2.obs_id) "index_asc"
-from temp_ED_Triage t
-inner join obs o on o.concept_id = @diagnosis 
-	and o.encounter_id  = t.EDNote_encounter_id
-	and o.voided = 0
-inner join obs o2 on o2.encounter_id  = o.encounter_id 
-	and o2.voided = 0
-	and o2.concept_id = @diagnosis
-	and o2.obs_id <= o.obs_id 
-group by o.obs_id, o.encounter_id, o.value_coded, o.obs_datetime 
-order by o.encounter_id, o.obs_datetime , o.obs_id 	
-;
-
-create index temp_ed_obs_ei on temp_ed_obs(encounter_id);
-
 
 create index temp_ED_Triage_vi on temp_ED_Triage(visit_id);
 -- Sets visit_location from the visit's location.
