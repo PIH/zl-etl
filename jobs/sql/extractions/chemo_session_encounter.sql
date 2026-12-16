@@ -126,17 +126,22 @@ create index temp_obs_io on temp_obs(obs_id);
 create index temp_obs_ei on temp_obs(encounter_id);
 create index temp_obs_ci1 on temp_obs(encounter_id,concept_id);
 
-update chemo_encounters ce
-set cycle_number = obs_value_numeric_from_temp(encounter_id, 'PIH','3648');
+set @c_pih_3648 = concept_from_mapping('PIH','3648');
+set @c_pih_10538 = concept_from_mapping('PIH','10538');
+set @c_pih_10525 = concept_from_mapping('PIH','10525');
+set @c_pih_10534 = concept_from_mapping('PIH','10534');
 
 update chemo_encounters ce
-set planned_chemo_sessions = obs_value_numeric_from_temp(encounter_id, 'PIH','10538');
+set cycle_number = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_3648);
 
 update chemo_encounters ce
-set treatment_plan = obs_value_coded_list_from_temp(encounter_id, 'PIH','10525',@locale);
+set planned_chemo_sessions = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_10538);
 
 update chemo_encounters ce
-set visit_information_comments = obs_value_text_from_temp(encounter_id, 'PIH','10534');
+set treatment_plan = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_10525, @locale);
+
+update chemo_encounters ce
+set visit_information_comments = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_10534);
 
 select
 e.emr_id,
