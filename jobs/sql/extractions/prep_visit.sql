@@ -175,11 +175,67 @@ UPDATE temp_prep_visit t
 INNER JOIN temp_prep_users u ON u.user_id = t.creator
 SET t.user_entered = u.user_name;
 
-UPDATE temp_prep_visit
-SET provider = provider(encounter_id);
+-- provider: the first (lowest encounter_provider_id) non-voided encounter provider who has a non-voided name,
+-- named by their lowest non-voided person_name_id, as provider() does, from one pass (P6)
+DROP TEMPORARY TABLE IF EXISTS temp_prep_provider;
+CREATE TEMPORARY TABLE temp_prep_provider
+(
+encounter_id           INT(11) PRIMARY KEY,
+encounter_provider_id  INT(11),
+person_id              INT(11),
+provider_name          VARCHAR(255)
+);
+INSERT INTO temp_prep_provider (encounter_id, encounter_provider_id)
+SELECT ep.encounter_id, MIN(ep.encounter_provider_id)
+FROM encounter_provider ep
+INNER JOIN temp_prep_visit t ON t.encounter_id = ep.encounter_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+WHERE ep.voided = 0
+AND EXISTS (SELECT 1 FROM person_name pn WHERE pn.person_id = pv.person_id AND pn.voided = 0)
+GROUP BY ep.encounter_id;
 
-UPDATE temp_prep_visit
-SET prep_program_id = patient_program_id_from_encounter(patient_id, @prep_program, encounter_id);
+UPDATE temp_prep_provider p
+INNER JOIN encounter_provider ep ON ep.encounter_provider_id = p.encounter_provider_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+SET p.person_id = pv.person_id;
+
+DROP TEMPORARY TABLE IF EXISTS temp_prep_provider_name;
+CREATE TEMPORARY TABLE temp_prep_provider_name
+(
+person_id       INT(11) PRIMARY KEY,
+person_name_id  INT(11),
+provider_name   VARCHAR(255)
+);
+INSERT INTO temp_prep_provider_name (person_id, person_name_id)
+SELECT pn.person_id, MIN(pn.person_name_id)
+FROM person_name pn
+INNER JOIN (SELECT DISTINCT person_id FROM temp_prep_provider) d ON d.person_id = pn.person_id
+WHERE pn.voided = 0
+GROUP BY pn.person_id;
+
+UPDATE temp_prep_provider_name n
+INNER JOIN person_name pn ON pn.person_name_id = n.person_name_id
+SET n.provider_name = CONCAT(pn.given_name, ' ', pn.family_name);
+
+UPDATE temp_prep_visit t
+INNER JOIN temp_prep_provider p ON p.encounter_id = t.encounter_id
+INNER JOIN temp_prep_provider_name n ON n.person_id = p.person_id
+SET t.provider = n.provider_name;
+
+-- the PrEP enrollment open on the encounter date (latest enrolled), from one pass over patient_program (P6)
+DROP TEMPORARY TABLE IF EXISTS temp_prep_program;
+CREATE TEMPORARY TABLE temp_prep_program (encounter_id INT, patient_program_id INT, date_enrolled DATETIME,
+	INDEX (encounter_id, date_enrolled, patient_program_id));
+INSERT INTO temp_prep_program (encounter_id, patient_program_id, date_enrolled)
+SELECT t.encounter_id, pp.patient_program_id, pp.date_enrolled
+FROM temp_prep_visit t
+INNER JOIN patient_program pp ON pp.patient_id = t.patient_id AND pp.program_id = @prep_program
+WHERE DATE(pp.date_enrolled) <= DATE(t.encounter_datetime)
+AND (DATE(pp.date_completed) >= DATE(t.encounter_datetime) OR pp.date_completed IS NULL);
+
+UPDATE temp_prep_visit t
+SET prep_program_id = (SELECT p.patient_program_id FROM temp_prep_program p WHERE p.encounter_id = t.encounter_id
+	ORDER BY p.date_enrolled DESC, p.patient_program_id DESC LIMIT 1);
 
 -- Sets encounter_location from the encounter's location.
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
@@ -214,206 +270,303 @@ CREATE INDEX temp_obs_ci1 ON temp_obs (encounter_id, concept_id);
 CREATE INDEX temp_obs_ci2 ON temp_obs (obs_group_id, concept_id);
 CREATE INDEX temp_obs_oi ON temp_obs (obs_id);
 
+-- concepts looked up once (P7)
+SET @c_ciel_105 = concept_from_mapping('CIEL','105');
+SET @c_ciel_122983 = concept_from_mapping('CIEL','122983');
+SET @c_ciel_123529 = concept_from_mapping('CIEL','123529');
+SET @c_ciel_125203 = concept_from_mapping('CIEL','125203');
+SET @c_ciel_137155 = concept_from_mapping('CIEL','137155');
+SET @c_ciel_140238 = concept_from_mapping('CIEL','140238');
+SET @c_ciel_140501 = concept_from_mapping('CIEL','140501');
+SET @c_ciel_142412 = concept_from_mapping('CIEL','142412');
+SET @c_ciel_150802 = concept_from_mapping('CIEL','150802');
+SET @c_ciel_151 = concept_from_mapping('CIEL','151');
+SET @c_ciel_159430 = concept_from_mapping('CIEL','159430');
+SET @c_ciel_159777 = concept_from_mapping('CIEL','159777');
+SET @c_ciel_160578 = concept_from_mapping('CIEL','160578');
+SET @c_ciel_160581 = concept_from_mapping('CIEL','160581');
+SET @c_ciel_161134 = concept_from_mapping('CIEL','161134');
+SET @c_ciel_163181 = concept_from_mapping('CIEL','163181');
+SET @c_ciel_163722 = concept_from_mapping('CIEL','163722');
+SET @c_ciel_164847 = concept_from_mapping('CIEL','164847');
+SET @c_ciel_165162 = concept_from_mapping('CIEL','165162');
+SET @c_ciel_165335 = concept_from_mapping('CIEL','165335');
+SET @c_ciel_166415 = concept_from_mapping('CIEL','166415');
+SET @c_ciel_166513 = concept_from_mapping('CIEL','166513');
+SET @c_ciel_166566 = concept_from_mapping('CIEL','166566');
+SET @c_ciel_166657 = concept_from_mapping('CIEL','166657');
+SET @c_ciel_170089 = concept_from_mapping('CIEL','170089');
+SET @c_ciel_1712 = concept_from_mapping('CIEL','1712');
+SET @c_ciel_45 = concept_from_mapping('CIEL','45');
+SET @c_ciel_512 = concept_from_mapping('CIEL','512');
+SET @c_ciel_5272 = concept_from_mapping('CIEL','5272');
+SET @c_ciel_5622 = concept_from_mapping('CIEL','5622');
+SET @c_ciel_5978 = concept_from_mapping('CIEL','5978');
+SET @c_ciel_6096 = concept_from_mapping('CIEL','6096');
+SET @c_ciel_864 = concept_from_mapping('CIEL','864');
+SET @c_ciel_985 = concept_from_mapping('CIEL','985');
+SET @c_pih_11483 = concept_from_mapping('PIH','11483');
+SET @c_pih_11522 = concept_from_mapping('PIH','11522');
+SET @c_pih_11523 = concept_from_mapping('PIH','11523');
+SET @c_pih_1293 = concept_from_mapping('PIH','1293');
+SET @c_pih_1374 = concept_from_mapping('PIH','1374');
+SET @c_pih_161 = concept_from_mapping('PIH','161');
+SET @c_pih_1620 = concept_from_mapping('PIH','1620');
+SET @c_pih_1729 = concept_from_mapping('PIH','1729');
+SET @c_pih_20885 = concept_from_mapping('PIH','20885');
+SET @c_pih_20886 = concept_from_mapping('PIH','20886');
+SET @c_pih_20887 = concept_from_mapping('PIH','20887');
+SET @c_pih_20888 = concept_from_mapping('PIH','20888');
+SET @c_pih_20897 = concept_from_mapping('PIH','20897');
+SET @c_pih_20898 = concept_from_mapping('PIH','20898');
+SET @c_pih_21422 = concept_from_mapping('PIH','21422');
+SET @c_pih_21424 = concept_from_mapping('PIH','21424');
+SET @c_pih_21428 = concept_from_mapping('PIH','21428');
+SET @c_pih_8620 = concept_from_mapping('PIH','8620');
+SET @c_pih_adverse_effect = concept_from_mapping('PIH','ADVERSE EFFECT');
+SET @c_pih_date_of_laboratory_test = concept_from_mapping('PIH','DATE OF LABORATORY TEST');
+SET @c_pih_no = concept_from_mapping('PIH','NO');
+SET @c_pih_return_visit_date = concept_from_mapping('PIH','RETURN VISIT DATE');
+SET @c_pih_rpr = concept_from_mapping('PIH','RPR');
+SET @c_pih_yes = concept_from_mapping('PIH','YES');
+
 -- Checkbox questions (population category, side effects, STI symptoms):
 -- an unchecked box saves no obs, so it cannot be told apart from an unanswered question.
 -- Checked = 1, otherwise NULL (never 0). Yes/No radio questions below keep 1 / 0 / NULL.
 
 -- population category (intake checkboxes, CIEL:160581)
-UPDATE temp_prep_visit
-SET pop_msm = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '160578'), 0)
-WHERE encounter_type_id = @prep_intake;
+UPDATE temp_prep_visit t
+SET pop_msm = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_160578);
+
+UPDATE temp_prep_visit t
+SET pop_sex_worker = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_166513);
+
+UPDATE temp_prep_visit t
+SET pop_transgender = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_166415);
+
+UPDATE temp_prep_visit t
+SET pop_injection_drug_user = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_105);
+
+UPDATE temp_prep_visit t
+SET pop_serodiscordant_couple = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_6096);
+
+UPDATE temp_prep_visit t
+SET pop_other = 1
+WHERE encounter_type_id = @prep_intake
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_160581 AND o.value_coded = @c_ciel_5622);
 
 UPDATE temp_prep_visit
-SET pop_sex_worker = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '166513'), 0)
-WHERE encounter_type_id = @prep_intake;
-
-UPDATE temp_prep_visit
-SET pop_transgender = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '166415'), 0)
-WHERE encounter_type_id = @prep_intake;
-
-UPDATE temp_prep_visit
-SET pop_injection_drug_user = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '105'), 0)
-WHERE encounter_type_id = @prep_intake;
-
-UPDATE temp_prep_visit
-SET pop_serodiscordant_couple = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '6096'), 0)
-WHERE encounter_type_id = @prep_intake;
-
-UPDATE temp_prep_visit
-SET pop_other = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'CIEL', '160581', 'CIEL', '5622'), 0)
-WHERE encounter_type_id = @prep_intake;
-
-UPDATE temp_prep_visit
-SET education_level = obs_value_coded_list_from_temp(encounter_id, 'CIEL', '1712', @locale);
+SET education_level = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_1712, @locale);
 
 -- HIV test (obs group PIH:11522)
 UPDATE temp_prep_visit
-SET hiv_test_obs_group_id = obs_id_from_temp(encounter_id, 'PIH', '11522', 0);
+SET hiv_test_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_pih_11522, 0);
 
-UPDATE temp_prep_visit
-SET hiv_test_result = obs_from_group_id_value_coded_list_from_temp(hiv_test_obs_group_id, 'CIEL', '163722', @locale)
+UPDATE temp_prep_visit t
+SET hiv_test_result = (SELECT GROUP_CONCAT(DISTINCT concept_name(o.value_coded, @locale) ORDER BY concept_name(o.value_coded, @locale) SEPARATOR ' | ')
+	FROM temp_obs o WHERE o.obs_group_id = t.hiv_test_obs_group_id AND o.concept_id = @c_ciel_163722)
 WHERE hiv_test_obs_group_id IS NOT NULL;
 
-UPDATE temp_prep_visit
-SET hiv_test_date = DATE(obs_from_group_id_value_datetime_from_temp(hiv_test_obs_group_id, 'PIH', 'DATE OF LABORATORY TEST'))
+UPDATE temp_prep_visit t
+SET hiv_test_date = DATE((SELECT o.value_datetime FROM temp_obs o
+	WHERE o.obs_group_id = t.hiv_test_obs_group_id AND o.concept_id = @c_pih_date_of_laboratory_test ORDER BY o.obs_id DESC LIMIT 1))
 WHERE hiv_test_obs_group_id IS NOT NULL;
 
 -- RPR / syphilis test (obs group PIH:11523)
 UPDATE temp_prep_visit
-SET rpr_obs_group_id = obs_id_from_temp(encounter_id, 'PIH', '11523', 0);
+SET rpr_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_pih_11523, 0);
 
-UPDATE temp_prep_visit
-SET rpr_result = obs_from_group_id_value_coded_list_from_temp(rpr_obs_group_id, 'PIH', 'RPR', @locale)
+UPDATE temp_prep_visit t
+SET rpr_result = (SELECT GROUP_CONCAT(DISTINCT concept_name(o.value_coded, @locale) ORDER BY concept_name(o.value_coded, @locale) SEPARATOR ' | ')
+	FROM temp_obs o WHERE o.obs_group_id = t.rpr_obs_group_id AND o.concept_id = @c_pih_rpr)
+WHERE rpr_obs_group_id IS NOT NULL;
+
+UPDATE temp_prep_visit t
+SET rpr_date = DATE((SELECT o.value_datetime FROM temp_obs o
+	WHERE o.obs_group_id = t.rpr_obs_group_id AND o.concept_id = @c_pih_date_of_laboratory_test ORDER BY o.obs_id DESC LIMIT 1))
 WHERE rpr_obs_group_id IS NOT NULL;
 
 UPDATE temp_prep_visit
-SET rpr_date = DATE(obs_from_group_id_value_datetime_from_temp(rpr_obs_group_id, 'PIH', 'DATE OF LABORATORY TEST'))
-WHERE rpr_obs_group_id IS NOT NULL;
-
-UPDATE temp_prep_visit
-SET creatinine_clearance = obs_value_numeric_from_temp(encounter_id, 'CIEL', '161134');
+SET creatinine_clearance = obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_ciel_161134);
 
 -- intake: steps before PrEP, screening, consent, initiation
-UPDATE temp_prep_visit
-SET prep_counseling       = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'CIEL', '165335', 0));
+UPDATE temp_prep_visit t
+SET prep_counseling       = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_165335 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_prep_visit t
+SET interested_in_prep    = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_166657 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit
-SET interested_in_prep    = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'CIEL', '166657', 0));
+SET hep_b_surface_antigen = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_159430, @locale);
 
 UPDATE temp_prep_visit
-SET hep_b_surface_antigen = obs_value_coded_list_from_temp(encounter_id, 'CIEL', '159430', @locale);
+SET pregnancy_test_result = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_45, @locale);
 
 UPDATE temp_prep_visit
-SET pregnancy_test_result = obs_value_coded_list_from_temp(encounter_id, 'CIEL', '45', @locale);
+SET last_sex_date         = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_20885));
+
+UPDATE temp_prep_visit t
+SET acute_hiv_signs       = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20888 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_prep_visit t
+SET start_prep            = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20886 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_prep_visit t
+SET prep_consent          = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20887 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit
-SET last_sex_date         = DATE(obs_value_datetime_from_temp(encounter_id, 'PIH', '20885'));
-
-UPDATE temp_prep_visit
-SET acute_hiv_signs       = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '20888', 0));
-
-UPDATE temp_prep_visit
-SET start_prep            = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '20886', 0));
-
-UPDATE temp_prep_visit
-SET prep_consent          = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '20887', 0));
-
-UPDATE temp_prep_visit
-SET prep_start_date       = DATE(obs_value_datetime_from_temp(encounter_id, 'PIH', '20897'));
+SET prep_start_date       = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_20897));
 
 -- intake: transfer / referral in
-UPDATE temp_prep_visit
-SET followed_elsewhere_for_prep  = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'CIEL', '170089', 0));
+UPDATE temp_prep_visit t
+SET followed_elsewhere_for_prep  = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_170089 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit
-SET estimated_program_start_date = DATE(obs_value_datetime_from_temp(encounter_id, 'PIH', '21422'));
+SET estimated_program_start_date = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_21422));
 
 UPDATE temp_prep_visit
-SET referral_clinic              = obs_value_text_from_temp(encounter_id, 'PIH', '11483');
+SET referral_clinic              = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_11483);
 
 UPDATE temp_prep_visit
-SET referral_date                = DATE(obs_value_datetime_from_temp(encounter_id, 'CIEL', '163181'));
+SET referral_date                = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_ciel_163181));
 
 -- followup: pregnancy / breastfeeding
-UPDATE temp_prep_visit
-SET pregnant             = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'CIEL', '5272', 0));
+UPDATE temp_prep_visit t
+SET pregnant             = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_5272 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit
-SET breastfeeding_status = obs_value_coded_list_from_temp(encounter_id, 'CIEL', '985', @locale);
+SET breastfeeding_status = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_985, @locale);
 
 UPDATE temp_prep_visit
-SET wean_date            = DATE(obs_value_datetime_from_temp(encounter_id, 'CIEL', '166566'));
+SET wean_date            = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_ciel_166566));
 
 -- followup: medication side effects (checkboxes, PIH:ADVERSE EFFECT)
-UPDATE temp_prep_visit
-SET side_effect_abdominal_pain      = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '151'), 0)
-WHERE encounter_type_id = @prep_followup;
+UPDATE temp_prep_visit t
+SET side_effect_abdominal_pain = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_151);
+
+UPDATE temp_prep_visit t
+SET side_effect_rash = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_512);
+
+UPDATE temp_prep_visit t
+SET side_effect_nausea = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_5978);
+
+UPDATE temp_prep_visit t
+SET side_effect_vomiting = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_122983);
+
+UPDATE temp_prep_visit t
+SET side_effect_diarrhea = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_142412);
+
+UPDATE temp_prep_visit t
+SET side_effect_fatigue = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_140501);
+
+UPDATE temp_prep_visit t
+SET side_effect_swollen_lymph_nodes = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_pih_161);
+
+UPDATE temp_prep_visit t
+SET side_effect_fever = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_140238);
+
+UPDATE temp_prep_visit t
+SET side_effect_other = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_adverse_effect AND o.value_coded = @c_ciel_5622);
 
 UPDATE temp_prep_visit
-SET side_effect_rash                = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '512'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_nausea              = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '5978'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_vomiting            = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '122983'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_diarrhea            = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '142412'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_fatigue             = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '140501'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_swollen_lymph_nodes = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'PIH', '161'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_fever               = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '140238'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_other               = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', 'ADVERSE EFFECT', 'CIEL', '5622'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET side_effect_other_text          = obs_value_text_from_temp(encounter_id, 'PIH', '1729')
+SET side_effect_other_text          = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_1729)
 WHERE encounter_type_id = @prep_followup;
 
 -- followup: STI symptoms (checkboxes, PIH:1293)
-UPDATE temp_prep_visit
-SET sti_urethral_discharge        = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '123529'), 0)
-WHERE encounter_type_id = @prep_followup;
+UPDATE temp_prep_visit t
+SET sti_urethral_discharge = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_123529);
+
+UPDATE temp_prep_visit t
+SET sti_genital_ulcers = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_864);
+
+UPDATE temp_prep_visit t
+SET sti_abnormal_vaginal_bleeding = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_150802);
+
+UPDATE temp_prep_visit t
+SET sti_foul_vaginal_discharge = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_165162);
+
+UPDATE temp_prep_visit t
+SET sti_abdominal_pain = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_151);
+
+UPDATE temp_prep_visit t
+SET sti_scrotal_swelling = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_125203);
+
+UPDATE temp_prep_visit t
+SET sti_inguinal_bubo = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_137155);
+
+UPDATE temp_prep_visit t
+SET sti_other = 1
+WHERE encounter_type_id = @prep_followup
+AND EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_1293 AND o.value_coded = @c_ciel_5622);
 
 UPDATE temp_prep_visit
-SET sti_genital_ulcers            = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '864'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_abnormal_vaginal_bleeding = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '150802'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_foul_vaginal_discharge    = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '165162'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_abdominal_pain            = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '151'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_scrotal_swelling          = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '125203'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_inguinal_bubo             = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '137155'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_other                     = NULLIF(answer_exists_in_encounter_temp(encounter_id, 'PIH', '1293', 'CIEL', '5622'), 0)
-WHERE encounter_type_id = @prep_followup;
-
-UPDATE temp_prep_visit
-SET sti_other_text                = obs_value_text_from_temp(encounter_id, 'PIH', '1374')
+SET sti_other_text                = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_1374)
 WHERE encounter_type_id = @prep_followup;
 
 -- prevention and education (both forms)
-UPDATE temp_prep_visit
-SET hiv_risk_counseling = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '20898', 0));
+UPDATE temp_prep_visit t
+SET hiv_risk_counseling = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20898 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_prep_visit t
+SET condoms_provided    = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_159777 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
+
+UPDATE temp_prep_visit t
+SET lubricant_provided  = (SELECT CASE o.value_coded WHEN @c_pih_yes THEN 1 WHEN @c_pih_no THEN 0 END FROM temp_obs o
+	WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_21424 ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit
-SET condoms_provided    = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'CIEL', '159777', 0));
-
-UPDATE temp_prep_visit
-SET lubricant_provided  = value_coded_as_boolean(obs_id_from_temp(encounter_id, 'PIH', '21424', 0));
-
-UPDATE temp_prep_visit
-SET other_prevention    = obs_value_text_from_temp(encounter_id, 'PIH', '21428');
+SET other_prevention    = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_21428);
 
 -- VMMC answers are not Yes/No concepts (CIEL:145096 = yes, CIEL:163841 = no on the form)
 -- latest entered VMMC obs (highest obs_id) per encounter, picked first (a temporary table can't be read twice in one query)
@@ -432,17 +585,17 @@ SET t.vmmc =
 
 -- followup: status
 UPDATE temp_prep_visit
-SET prep_adherence = obs_value_coded_list_from_temp(encounter_id, 'CIEL', '164847', @locale);
+SET prep_adherence = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_164847, @locale);
 
 UPDATE temp_prep_visit
-SET disposition    = obs_value_coded_list_from_temp(encounter_id, 'PIH', '8620', @locale);
+SET disposition    = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_8620, @locale);
 
 UPDATE temp_prep_visit
-SET remarks        = obs_value_text_from_temp(encounter_id, 'PIH', '1620');
+SET remarks        = obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_1620);
 
 -- both forms
 UPDATE temp_prep_visit
-SET next_visit_date = DATE(obs_value_datetime_from_temp(encounter_id, 'PIH', 'RETURN VISIT DATE'));
+SET next_visit_date = DATE(obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_pih_return_visit_date));
 
 -- ---------------------------------------------------------------
 -- drug orders placed on the form (full order detail is in all_medication_prescribed)
