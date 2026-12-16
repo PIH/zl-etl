@@ -482,15 +482,23 @@ left join patient_program pp on pp.patient_program_id = t.patient_program_id
 set t.location_id = coalesce(e.location_id, v.location_id, pp.location_id);
 
 -- fallback for patient-level warnings with no encounter, visit or program: location of the patient's ZL EMR ID
--- (picked once per patient, as in P4's After form)
+-- (the patients' identifiers copied once, then picked per patient from the indexed copy)
 set @zl_emr_id_type = (select patient_identifier_type_id from patient_identifier_type where name = 'ZL EMR ID'
 	order by patient_identifier_type_id limit 1);
+drop temporary table if exists temp_warning_emr_locations;
+create temporary table temp_warning_emr_locations
+(patient_identifier_id int primary key, patient_id int, location_id int, preferred tinyint, date_created datetime,
+ index (patient_id, preferred, date_created, patient_identifier_id));
+insert into temp_warning_emr_locations
+select pi.patient_identifier_id, pi.patient_id, pi.location_id, pi.preferred, pi.date_created
+from patient_identifier pi
+inner join (select distinct patient_id from temp_warning_patients) p on p.patient_id = pi.patient_id
+where pi.identifier_type = @zl_emr_id_type
+and pi.voided = 0;
 update temp_warning_patients p
 set p.emr_location_id =
-	(select pi.location_id from patient_identifier pi
+	(select pi.location_id from temp_warning_emr_locations pi
 	where pi.patient_id = p.patient_id
-	and pi.identifier_type = @zl_emr_id_type
-	and pi.voided = 0
 	order by pi.preferred desc, pi.date_created asc, pi.patient_identifier_id asc
 	limit 1);
 
