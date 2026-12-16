@@ -15,6 +15,8 @@ DROP TEMPORARY TABLE IF EXISTS temp_TB_screening;
 CREATE TEMPORARY TABLE temp_TB_screening
 (
 patient_id INT(11),
+emr_id VARCHAR(255),
+dossier_id VARCHAR(50),
 encounter_id INT(11),
 screening_location VARCHAR(255),
 cough_result_concept INT(11),
@@ -36,7 +38,8 @@ user_entered VARCHAR(50)
 
 -- load temp table with all intake/followup forms with any TB screening answer given
 INSERT INTO temp_TB_screening (patient_id, encounter_id, tb_screening_date, date_entered, user_entered)
-SELECT e.patient_id, e.encounter_id,e.encounter_datetime, date_created, username(creator) FROM encounter e
+SELECT e.patient_id, e.encounter_id,e.encounter_datetime, e.date_created, ifnull(u.username, u.system_id) FROM encounter e
+LEFT JOIN users u ON u.user_id = e.creator
 WHERE e.voided =0 
 AND e.encounter_type IN (@HIV_adult_intake,@HIV_adult_followup,@HIV_ped_intake,@HIV_ped_followup)
 AND EXISTS
@@ -47,10 +50,48 @@ AND EXISTS
 CREATE INDEX temp_TB_screening_patient_id ON temp_TB_screening (patient_id);
 CREATE INDEX temp_TB_screening_tb_screening_date ON temp_TB_screening (tb_screening_date);
 CREATE INDEX temp_TB_screening_encounter_id ON temp_TB_screening (encounter_id);
-create index temp_tb_screening_ei on temp_TB_screening(encounter_id);
 
-UPDATE temp_TB_screening
-set screening_location  = encounter_parent_location_name(encounter_id);
+-- as encounter_parent_location_name(): the encounter location, its parent or its grandparent
+UPDATE temp_TB_screening t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join location l on l.location_id = e.location_id
+left outer join location lp on lp.location_id = l.parent_location
+left outer join location lp2 on lp2.location_id = lp.parent_location
+set t.screening_location = if(l.parent_location is null, l.name, if(lp.parent_location is null, lp.name, lp2.name));
+
+-- emr and dossier ids, once per patient
+drop temporary table if exists temp_tb_screening_patients;
+create temporary table temp_tb_screening_patients (patient_id int primary key, emr_id varchar(255), dossier_id varchar(50))
+select distinct patient_id from temp_TB_screening;
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_tb_screening_emr_ids;
+create temporary table temp_tb_screening_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_tb_screening_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_tb_screening_patients);
+update temp_tb_screening_patients t set t.emr_id = (select i.identifier from temp_tb_screening_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+-- dossier numbers as dosId(): non-voided, preferred then earliest created then lowest id
+drop temporary table if exists temp_tb_screening_dos_ids;
+create temporary table temp_tb_screening_dos_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_tb_screening_dos_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566'
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_tb_screening_patients);
+update temp_tb_screening_patients t set t.dossier_id = (select i.identifier from temp_tb_screening_dos_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
+
+update temp_TB_screening t
+inner join temp_tb_screening_patients p on p.patient_id = t.patient_id
+set t.emr_id = p.emr_id,
+    t.dossier_id = p.dossier_id;
 
 -- loading a temp table with the only obs we are concerned with:
 -- symptoms present/absent or an explicit tb screening result
@@ -167,8 +208,8 @@ UPDATE temp_TB_screening t SET t.index_descending =
             OR (c.tb_screening_date = t.tb_screening_date AND c.encounter_id > t.encounter_id))) + 1;
 
 SELECT
-ZLEMR(patient_id) emr_id,
-DOSID(patient_id) dossier_id,
+emr_id,
+dossier_id,
 concat(@partition,'-',encounter_id),
 screening_location, 
 IF(cough_result_concept = @present,'1',IF(cough_result_concept = @absent,'0',NULL)) "cough_result",
