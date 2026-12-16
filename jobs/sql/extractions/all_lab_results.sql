@@ -7,6 +7,8 @@ set @partition = '${partitionNum}';
 
 SELECT concept_id INTO @not_performed FROM concept WHERE uuid = '5dc35a2a-228c-41d0-ae19-5b1e23618eda';
 SET @result_date = concept_from_mapping('PIH','10783');
+SET @primary_id_uuid = metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType');
+SELECT encounter_type_id INTO @registration_enc_type FROM encounter_type WHERE uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6';
 DROP TEMPORARY TABLE IF EXISTS temp_labresults;
 CREATE TEMPORARY TABLE temp_labresults
 ( 
@@ -97,6 +99,8 @@ and (@startDate is null or DATE(o.obs_datetime) >= DATE(@startDate))
 and (@endDate is null or DATE(o.obs_datetime) <= DATE(@endDate));
 
 create index temp_labresults_pi on temp_labresults(patient_id);
+create index temp_labresults_ei on temp_labresults(encounter_id);
+create index temp_labresults_oi on temp_labresults(order_id);
 
 -- patient level columns
 DROP TEMPORARY TABLE IF EXISTS temp_lab_patient;
@@ -114,10 +118,29 @@ select distinct patient_id from temp_labresults;
 
 create index temp_lab_patient_pi on temp_lab_patient(patient_id);
 
-update temp_lab_patient set emr_id = patient_identifier(patient_id, metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
-update temp_lab_patient set loc_registered = loc_registered(patient_id);
+update temp_lab_patient set emr_id = patient_identifier(patient_id, @primary_id_uuid);
 update temp_lab_patient set unknown_patient = unknown_patient(patient_id);
-update temp_lab_patient set gender = gender(patient_id);
+
+-- gender (as gender(): non-voided person only)
+update temp_lab_patient t
+inner join person p on p.person_id = t.patient_id and p.voided = 0
+set t.gender = p.gender;
+
+-- location registered (as loc_registered(): location of the patient's first registration encounter by id)
+drop temporary table if exists temp_lab_registration;
+create temporary table temp_lab_registration (patient_id int primary key, encounter_id int)
+select e.patient_id, min(e.encounter_id) as encounter_id
+from encounter e
+inner join temp_lab_patient p on p.patient_id = e.patient_id
+where e.encounter_type = @registration_enc_type
+and e.voided = 0
+group by e.patient_id;
+
+update temp_lab_patient t
+inner join temp_lab_registration r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+inner join location l on l.location_id = e.location_id
+set t.loc_registered = l.name;
 
 update temp_labresults t
 inner join temp_lab_patient p on t.patient_id = p.patient_id
@@ -161,7 +184,8 @@ set t.patient_id = e.patient_id ,
 	t.visit_id = e.visit_id;
 
 update temp_lab_encounter t
-set encounter_type = encounter_type_name_from_id(encounter_type_id);
+inner join encounter_type et on et.encounter_type_id = t.encounter_type_id
+set t.encounter_type = et.name;
 
 create index temp_lab_encounter_li on temp_lab_encounter(encounter_location_id);
 -- Sets encounter_location from the encounter's location.
@@ -171,11 +195,22 @@ inner join locations ls on ls.location_id = t.encounter_location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
 
-update temp_lab_encounter t
-set user_entered = person_name_of_user(creator);
+-- user entered, once per user
+drop temporary table if exists temp_lab_users;
+create temporary table temp_lab_users (creator int primary key, user_entered text);
+insert into temp_lab_users (creator)
+select distinct creator from temp_lab_encounter where creator is not null;
+update temp_lab_users set user_entered = person_name_of_user(creator);
 
 update temp_lab_encounter t
-set age_at_encounter = ROUND(age_at_enc(t.patient_id, t.encounter_id));
+inner join temp_lab_users u on u.creator = t.creator
+set t.user_entered = u.user_entered;
+
+-- age at encounter (as age_at_enc())
+update temp_lab_encounter t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join person p on p.person_id = e.patient_id and p.person_id = t.patient_id
+set t.age_at_encounter = ROUND(TIMESTAMPDIFF(YEAR, p.birthdate, e.encounter_datetime));
 
 update temp_labresults t
 inner join temp_lab_encounter e on e.encounter_id = t.encounter_id
