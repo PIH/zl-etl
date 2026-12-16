@@ -51,8 +51,10 @@ SELECT patient_id  FROM (
 				from encounter e 
 				WHERE
 				encounter_type in (@ncd_init_enc,@ncd_follow_enc)
+				AND e.voided = 0
 				GROUP BY patient_id) tmp ON tmp.patient_id=e2.patient_id AND tmp.encounter_datetime=e2.encounter_datetime
 				WHERE e2.encounter_type in (@ncd_init_enc,@ncd_follow_enc) 
+				AND e2.voided = 0
 	GROUP BY  e2.patient_id
 ) x
 ;
@@ -163,6 +165,7 @@ CREATE TEMPORARY TABLE ncd_encounters AS
 SELECT encounter_id FROM encounter e WHERE patient_id  IN (
 SELECT DISTINCT patient_id FROM ncd_patient_table npt)
 AND  encounter_type IN (@ncd_init_enc,@ncd_follow_enc)
+AND e.voided = 0
 ;
 -- -------------- NCD Flags ----------------------------------------------
 
