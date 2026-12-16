@@ -32,6 +32,8 @@ CREATE TEMPORARY TABLE temp_covid_lab_encounters
     value_coded		    INT,
     obs_id				INT
 );
+set @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+set @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
 INSERT INTO temp_covid_lab_encounters
 (
     encounter_id,
@@ -54,7 +56,7 @@ FROM
     encounter
 WHERE
     voided = 0
-  AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'));
+  AND encounter_type IN (@et_covid_admission, @et_covid_progress);
 
 -- encounters from lab results app
 CREATE TEMPORARY TABLE temp_covid_lab_results_app_encounter
