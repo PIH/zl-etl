@@ -54,7 +54,7 @@ GROUP BY p.patient_id ;
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters;
 CREATE TEMPORARY TABLE  patient_echo_encounters AS 
-SELECT patient_id, encounter_id , encounter_datetime , encounter_type 
+SELECT patient_id, encounter_id , encounter_datetime , encounter_type, voided 
 FROM encounter e 
 WHERE encounter_type = @encounter_type_id
 ORDER BY patient_id , encounter_datetime DESC;
@@ -62,6 +62,7 @@ ORDER BY patient_id , encounter_datetime DESC;
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters2;
 CREATE TEMPORARY TABLE  patient_echo_encounters2 AS
 select * from patient_echo_encounters;
+create index patient_echo_encounters2_pi on patient_echo_encounters2(patient_id, encounter_datetime, encounter_id);
 
 DROP TEMPORARY TABLE IF EXISTS t_encounter_rank;
 CREATE TEMPORARY TABLE t_encounter_rank AS 
@@ -74,21 +75,47 @@ SELECT t.*,(
 ) + 1 AS erank
 FROM patient_echo_encounters t
 ORDER BY t.patient_id, erank;
+create index t_encounter_rank_pe on t_encounter_rank(patient_id, erank);
+
+-- each patient's latest non-voided echo encounter (as latestEnc)
+DROP TEMPORARY TABLE IF EXISTS temp_echo_latest;
+CREATE TEMPORARY TABLE temp_echo_latest (patient_id int primary key, encounter_id int, encounter_datetime datetime);
+INSERT INTO temp_echo_latest(patient_id, encounter_id)
+SELECT p.patient_id,
+	(SELECT x.encounter_id FROM patient_echo_encounters2 x
+	WHERE x.patient_id = p.patient_id AND x.voided = 0
+	ORDER BY x.encounter_datetime DESC, x.encounter_id DESC LIMIT 1)
+FROM (SELECT DISTINCT patient_id FROM patient_echo_encounters WHERE voided = 0) p;
+
+UPDATE temp_echo_latest l
+INNER JOIN encounter e ON e.encounter_id = l.encounter_id
+SET l.encounter_datetime = e.encounter_datetime;
 
 -- ################# Insert Patients List ##################################################
 INSERT INTO echo_summary_table (patient_id, emrid, age, sex, department, commune, locality, section_communal,heart_failure)
 SELECT p.patient_id,emr_id ,
-             age_at_enc(patient_id,latestEnc(patient_id , @encounter_type_name,null)), 
-             gender(patient_id),
+             TIMESTAMPDIFF(YEAR, pr.birthdate, le.encounter_datetime), 
+             if(pr.voided = 0, pr.gender, null),
              pa.state_province,
              pa.city_village,
              pa.address1,pa.address3,
-             CASE WHEN answerEverExists(p.patient_id,'PIH','3064','PIH','3468',null)=1 THEN TRUE ELSE FALSE END AS heart_failure
+             FALSE AS heart_failure
 FROM patient_list p
+INNER JOIN temp_echo_latest le ON le.patient_id = p.patient_id
 INNER JOIN (SELECT person_id, state_province, city_village, address1, address3 
 						FROM person_address
 						GROUP BY person_id) pa ON p.patient_id=pa.person_id 
-WHERE latestEnc(patient_id , @encounter_type_name,null) IS NOT NULL;
+LEFT OUTER JOIN person pr ON pr.person_id = p.patient_id;
+
+create index echo_summary_table_pi on echo_summary_table(patient_id);
+
+set @c_pih_3064 = concept_from_mapping('PIH','3064');
+set @c_pih_3468 = concept_from_mapping('PIH','3468');
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0 AND o.concept_id = @c_pih_3064 AND o.value_coded = @c_pih_3468) x ON x.person_id = t.patient_id
+SET t.heart_failure = TRUE;
 
 -- ############ Most recent encounter 1,2, and total encounters ##############################
 
@@ -115,18 +142,32 @@ WHERE  patient_id = t.patient_id
 GROUP BY patient_id 
 );
 
+-- ################ obs of the latest two echo encounters ##########
+set @c_pih_11994 = concept_from_mapping('PIH','11994');
+set @c_pih_3139 = concept_from_mapping('PIH','3139');
+set @c_pih_5085 = concept_from_mapping('PIH','5085');
+set @c_pih_5086 = concept_from_mapping('PIH','5086');
+DROP TEMPORARY TABLE IF EXISTS temp_obs;
+CREATE TEMPORARY TABLE temp_obs AS
+SELECT o.obs_id, o.voided, o.encounter_id, o.concept_id, o.value_coded, o.value_numeric, o.date_created
+FROM obs o
+INNER JOIN t_encounter_rank r ON r.encounter_id = o.encounter_id AND r.erank IN (1, 2)
+WHERE o.voided = 0
+AND o.concept_id IN (@c_pih_11994, @c_pih_3139, @c_pih_5085, @c_pih_5086);
+create index temp_obs_ec on temp_obs(encounter_id, concept_id);
+
 -- ################ lvsf data #####################################
 
 UPDATE echo_summary_table t 
 SET t.lvsf_most_recent =(
-SELECT obs_value_coded_list(encounter_id, 'PIH','11994','en')
+SELECT obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11994, 'en')
 FROM t_encounter_rank ver  
 WHERE erank = 1
 AND patient_id=t.patient_id);
 
 UPDATE echo_summary_table t 
 SET t.lvsf_prior =(
-SELECT obs_value_coded_list(encounter_id, 'PIH','11994','en')
+SELECT obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_11994, 'en')
 FROM t_encounter_rank ver  
 WHERE erank = 2
 AND patient_id=t.patient_id
@@ -151,21 +192,37 @@ SET t.lvsf_change =(
 
 -- ################# Mitral Valve ########################################
 
+set @c_pih_11998 = concept_from_mapping('PIH','11998');
+set @c_pih_3175 = concept_from_mapping('PIH','3175');
 UPDATE echo_summary_table t 
-SET t.mitral_stenosis = CASE WHEN answerEverExists(t.patient_id,'PIH','11998','PIH','3175',null)=1 THEN TRUE ELSE FALSE END;
+SET t.mitral_stenosis = FALSE;
+
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0 AND o.concept_id = @c_pih_11998 AND o.value_coded = @c_pih_3175) x ON x.person_id = t.patient_id
+SET t.mitral_stenosis = TRUE;
 
 -- ################# NYHA ########################################
 UPDATE echo_summary_table t 
 SET t.nyha_class_most_recent =(
-SELECT obs_value_coded_list(encounter_id, 'PIH','3139','en')
+SELECT obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_3139, 'en')
 FROM t_encounter_rank ver  
 WHERE erank=1
 AND patient_id=t.patient_id);
 
 -- ########## cardiomyopathy #############################################
 
+set @c_pih_11499 = concept_from_mapping('PIH','11499');
+set @c_pih_5016 = concept_from_mapping('PIH','5016');
 UPDATE echo_summary_table t 
-SET t.cardiomyopathy = CASE WHEN answerEverExists(t.patient_id,'PIH','11499','PIH','5016',null)=1 THEN TRUE ELSE FALSE END;
+SET t.cardiomyopathy = FALSE;
+
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0 AND o.concept_id = @c_pih_11499 AND o.value_coded = @c_pih_5016) x ON x.person_id = t.patient_id
+SET t.cardiomyopathy = TRUE;
 
 -- ########### Dispensing (old form + new dispensing app) ##################
 -- Drugs can be dispensed two ways:
@@ -290,7 +347,7 @@ SET t.follow_up_echo = CASE WHEN period_diff(date_format(echo_date_most_recent ,
 -- ############## bp Symbolic most recent #######################################
 UPDATE echo_summary_table t 
 SET t.bp_systolic_most_recent =(
-SELECT obs_value_numeric(encounter_id, 'PIH','5085')
+SELECT obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_5085)
 FROM t_encounter_rank ver  
 WHERE erank=1
 AND patient_id=t.patient_id);
@@ -298,7 +355,7 @@ AND patient_id=t.patient_id);
 -- ############## bp diastolic most recent #######################################
 UPDATE echo_summary_table t 
 SET t.bp_diastolic_most_recent  =(
-SELECT obs_value_numeric(encounter_id, 'PIH','5086')
+SELECT obs_value_numeric_from_temp_using_concept_id(encounter_id, @c_pih_5086)
 FROM t_encounter_rank ver  
 WHERE erank=1
 AND patient_id=t.patient_id);
@@ -313,15 +370,30 @@ set @type_2_diabetes_insulin_dependant = concept_from_mapping ('PIH','11943');
 set @type_2_diabetes_without_hypoglycemic = concept_from_mapping ('PIH','12227');
 set @type_2_diabetes_requiring_insulin = concept_from_mapping ('PIH','12251');
 
+-- diabetes diagnoses of these patients, copied once; members of the diabetes set and its member sets (as concept_in_set)
+DROP TEMPORARY TABLE IF EXISTS temp_echo_diabetes_set;
+CREATE TEMPORARY TABLE temp_echo_diabetes_set (concept_id int primary key);
+INSERT IGNORE INTO temp_echo_diabetes_set(concept_id)
+SELECT cs.concept_id FROM concept_set cs WHERE cs.concept_set = @diabetes_set;
+INSERT IGNORE INTO temp_echo_diabetes_set(concept_id)
+SELECT cs2.concept_id FROM concept_set cs INNER JOIN concept_set cs2 ON cs2.concept_set = cs.concept_id WHERE cs.concept_set = @diabetes_set;
+
+DROP TEMPORARY TABLE IF EXISTS temp_echo_dm_obs;
+CREATE TEMPORARY TABLE temp_echo_dm_obs AS
+SELECT o.obs_id, o.person_id, o.value_coded, o.obs_datetime
+FROM obs o
+INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+INNER JOIN temp_echo_diabetes_set ds ON ds.concept_id = o.value_coded
+WHERE o.voided = 0
+AND o.concept_id = @diagnosis;
+create index temp_echo_dm_obs_pi on temp_echo_dm_obs(person_id, obs_datetime, obs_id);
+
 UPDATE echo_summary_table t 
 SET t.dm1 =(
 		SELECT 
 		CASE WHEN value_coded =@type_1_diabetes THEN TRUE ELSE FALSE END
-						from obs o2
-		            where o2.voided = 0
-		          AND o2.person_id =  t.patient_id
-		            and o2.concept_id = @diagnosis  -- diagnosis question
-		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+						from temp_echo_dm_obs o2
+		            where o2.person_id =  t.patient_id
 		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		                );
@@ -335,11 +407,8 @@ SET t.dm2 =(
 													@type_2_diabetes_without_hypoglycemic,
 													@type_2_diabetes_requiring_insulin
 													) THEN TRUE ELSE FALSE END 
-					from obs o2
-		            where o2.voided = 0
-		          AND o2.person_id =  t.patient_id
-		            and o2.concept_id = @diagnosis  -- diagnosis question
-		                and concept_in_set(o2.value_coded, @diabetes_set)=1
+					from temp_echo_dm_obs o2
+		            where o2.person_id =  t.patient_id
 		                ORDER BY o2.obs_datetime DESC, o2.obs_id DESC
 		                LIMIT 1
 		           );
@@ -362,15 +431,12 @@ set @hypertension = concept_from_mapping('PIH','903');
 set @uncontrolled_hypertension = concept_from_mapping('PIH','12629');
 set @severe_uncontrolled_hypertension= concept_from_mapping('PIH','12634');
 
-UPDATE echo_summary_table t 
-SET t.hypertension =(
-			SELECT MAX(CASE WHEN value_coded in (@pre_hypertension,@mild_hypertension,@hypertensive_crisis,@hypertension,@uncontrolled_hypertension,@severe_uncontrolled_hypertension)
-			      THEN TRUE ELSE FALSE END) AS 'Hypertension'
-			from obs o
-			where  o.voided = 0
-			AND o.person_id =t.patient_id
-			GROUP BY person_id
-);
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0
+	AND o.value_coded in (@pre_hypertension,@mild_hypertension,@hypertensive_crisis,@hypertension,@uncontrolled_hypertension,@severe_uncontrolled_hypertension)) x ON x.person_id = t.patient_id
+SET t.hypertension = TRUE;
 
 UPDATE echo_summary_table 
 SET hypertension=FALSE WHERE hypertension IS NULL;
@@ -388,15 +454,12 @@ set @asthma_exacerbation = concept_from_mapping('PIH','4');
 set @mild_intermittent_asthma = concept_from_mapping('PIH','7953');
 set @asthma_night_symptoms = concept_from_mapping('PIH','11731');
 
-UPDATE echo_summary_table t 
-SET t.asthma =(
-			SELECT MAX(CASE WHEN value_coded in (@intermittent_asthma,	@moderate_persistent_asthma,	@severe_persistent_asthma,	@mild_persistent_asthma,	@severe_uncontrolled_asthma,	@asthma,	@severe_asthma,	@asthma_exacerbation,	@mild_intermittent_asthma,	@asthma_night_symptoms)
-			      THEN TRUE ELSE FALSE END) AS 'Hypertension'
-			from obs o
-			where  o.voided = 0
-			AND o.person_id =t.patient_id
-			GROUP BY person_id
-);
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0
+	AND o.value_coded in (@intermittent_asthma,	@moderate_persistent_asthma,	@severe_persistent_asthma,	@mild_persistent_asthma,	@severe_uncontrolled_asthma,	@asthma,	@severe_asthma,	@asthma_exacerbation,	@mild_intermittent_asthma,	@asthma_night_symptoms)) x ON x.person_id = t.patient_id
+SET t.asthma = TRUE;
 
 UPDATE echo_summary_table 
 SET asthma=FALSE WHERE asthma IS NULL;
@@ -407,15 +470,12 @@ set @sickle_cell_anemia = concept_from_mapping('PIH','7908');
 set @sickle_cell_anemia_with_crisis = concept_from_mapping('PIH','8573');
 set @sickle_cell_anemia_without_crisis = concept_from_mapping('PIH','8570');
 
-UPDATE echo_summary_table t 
-SET t.sickle_cell =(
-			SELECT MAX(CASE WHEN value_coded in ( @sickle_cell_anemia,  @sickle_cell_anemia_with_crisis, @sickle_cell_anemia_without_crisis)
-			      THEN TRUE ELSE FALSE END) AS 'Hypertension'
-			from obs o
-			where  o.voided = 0
-			AND o.person_id =t.patient_id
-			GROUP BY person_id
-);
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0
+	AND o.value_coded in (@sickle_cell_anemia,  @sickle_cell_anemia_with_crisis, @sickle_cell_anemia_without_crisis)) x ON x.person_id = t.patient_id
+SET t.sickle_cell = TRUE;
 
 UPDATE echo_summary_table 
 SET sickle_cell=FALSE WHERE sickle_cell IS NULL;
@@ -424,15 +484,12 @@ SET sickle_cell=FALSE WHERE sickle_cell IS NULL;
 -- ################# copd ####################################################
 set @copd = concept_from_mapping('PIH','3716');
 
-UPDATE echo_summary_table t 
-SET t.copd =(
-			SELECT MAX(CASE WHEN value_coded=@copd
-			      THEN TRUE ELSE FALSE END) AS 'Hypertension'
-			from obs o
-			where  o.voided = 0
-			AND o.person_id =t.patient_id
-			GROUP BY person_id
-);
+UPDATE echo_summary_table t
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN temp_echo_latest l ON l.patient_id = o.person_id
+	WHERE o.voided = 0
+	AND o.value_coded = @copd) x ON x.person_id = t.patient_id
+SET t.copd = TRUE;
 
 UPDATE echo_summary_table 
 SET copd=FALSE WHERE copd IS NULL;
