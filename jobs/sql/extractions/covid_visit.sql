@@ -332,12 +332,12 @@ set headache = if(o.concept_id is null, null,'1' );
 -- chest pain
 -- UPDATE temp_covid_visit SET chest_pain = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '1728', 'PIH', 'CHEST PAIN');
 set @c_ciel_1728 = concept_from_mapping('CIEL','1728');
-set @c_pih_fever = concept_from_mapping('PIH','FEVER');
+set @c_pih_chest_pain = concept_from_mapping('PIH','CHEST PAIN');
 update temp_covid_visit t
 inner join temp_covid_obs o on o.encounter_id = t.encounter_id 
 	and o.concept_id = @c_ciel_1728
-	and o.value_coded = @c_pih_fever
-set fever = if(o.concept_id is null, null,'1' );
+	and o.value_coded = @c_pih_chest_pain
+set chest_pain = if(o.concept_id is null, null,'1' );
 
 -- muscle pain
 -- UPDATE temp_covid_visit SET muscle_pain = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '1728', 'PIH', 'MUSCLE PAIN');
@@ -1337,7 +1337,7 @@ SELECT
         IF(sore_throat = '1', 1, NULL)           sore_throat,
         IF(rhinorrhea = '1', 1, NULL)            rhinorrhea,
         IF(headache = '1', 1, NULL)              headache,
-        IF(chest_pain like "%Yes%", 1, NULL)            chest_pain,
+        IF(chest_pain = '1', 1, NULL)            chest_pain,
         IF(muscle_pain = '1', 1, NULL)           muscle_pain,
         IF(fatigue = '1', 1, NULL)               fatigue,
         IF(vomiting = '1', 1, NULL)              vomiting,
