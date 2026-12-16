@@ -71,6 +71,7 @@ post_result_diagnosis		VARCHAR(255)
 insert into temp_pathology (order_id,encounter_id, order_number, patient_id, prepath_dx)
 select o.order_id , o.encounter_id, o.order_number, patient_id, concept_name(order_reason,@locale)  from orders o
 where o.order_type_id = @pathologyTestOrder
+AND o.voided = 0
 AND ((date(o.date_activated) >= @startDate) or  @startDate is null)
 AND ((date(o.date_activated) <= @endDate) or @endDate is null)
 ;
@@ -79,7 +80,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
 select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text,o.value_datetime, o.comments,o.date_created , o.creator  
 from obs o
-inner join temp_pathology t on t.encounter_id = o.encounter_id
+inner join (select distinct encounter_id from temp_pathology) t on t.encounter_id = o.encounter_id
 where o.voided = 0;
 
 create index temp_obs_oi on temp_obs(obs_id);
