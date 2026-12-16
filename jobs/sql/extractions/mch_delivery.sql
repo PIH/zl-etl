@@ -181,10 +181,77 @@ and voided = 0
 create index temp_delivery_encounter_id on temp_delivery (encounter_id);
 
 -- encounter and demo info
-update temp_delivery set zlemrid = zlemr(patient_id);
-update temp_delivery set dossierid = dosid(patient_id);
-update temp_delivery set loc_registered = loc_registered(patient_id);
-update temp_delivery set encounter_location = encounter_location_name(encounter_id);
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_delivery_emrids;
+create temporary table temp_delivery_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_delivery) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_delivery_emrids_k on temp_delivery_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_delivery_emrids_pick;
+create temporary table temp_delivery_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_delivery_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_delivery_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_delivery where patient_id is not null) t;
+
+update temp_delivery x
+inner join temp_delivery_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.zlemrid = b.identifier;
+
+-- Dossier number (e66645eb-03a8-4991-b4ce-e87318e37566) as dosId() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_delivery_dosids;
+create temporary table temp_delivery_dosids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_delivery) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566');
+create index temp_delivery_dosids_k on temp_delivery_dosids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_delivery_dosids_pick;
+create temporary table temp_delivery_dosids_pick (pick_key int primary key, pick_id int);
+insert into temp_delivery_dosids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_delivery_dosids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created asc, c.pick_id asc limit 1)
+from (select distinct patient_id as pick_key from temp_delivery where patient_id is not null) t;
+
+update temp_delivery x
+inner join temp_delivery_dosids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.dossierid = b.identifier;
+
+-- loc_registered: as loc_registered() picks it, the location of the patient's first (lowest encounter_id)
+-- non-voided registration encounter; grouped once
+set @reg_enc_type = (select encounter_type_id from encounter_type where uuid = '873f968a-73a8-4f9c-ac78-9f4778b751b6');
+drop temporary table if exists temp_delivery_reg;
+create temporary table temp_delivery_reg (patient_id int primary key, encounter_id int);
+insert into temp_delivery_reg (patient_id, encounter_id)
+select e.patient_id, min(e.encounter_id)
+from encounter e
+inner join (select distinct patient_id from temp_delivery) t on t.patient_id = e.patient_id
+where e.encounter_type = @reg_enc_type
+and e.voided = 0
+group by e.patient_id;
+
+update temp_delivery t
+inner join temp_delivery_reg r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+left outer join location l on l.location_id = e.location_id
+set t.loc_registered = l.name;
+
+update temp_delivery t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join location l on l.location_id = e.location_id
+set t.encounter_location = l.name;
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 update temp_delivery t
 inner join encounter e on e.encounter_id = t.encounter_id
@@ -200,14 +267,61 @@ inner join locations l on l.location_id = v.location_id
 set t.visit_location = l.location_name,
     t.site = l.location_name;
 
-update temp_delivery set provider = provider(encounter_id);
+-- provider: as provider() picks it, the first non-voided encounter provider (by encounter_provider_id) that has a
+-- non-voided name, named by that person's first non-voided name (lowest person_name_id); grouped once
+drop temporary table if exists temp_delivery_providers;
+create temporary table temp_delivery_providers (encounter_id int primary key, encounter_provider_id int, person_id int, person_name_id int);
+insert into temp_delivery_providers (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join (select distinct encounter_id as encounter_id from temp_delivery) t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
 
-UPDATE temp_delivery t 
-SET mch_program_id = patient_program_id_from_encounter(patient_id, @mch_program, encounter_id);
+update temp_delivery_providers p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+
+drop temporary table if exists temp_delivery_providers_name;
+create temporary table temp_delivery_providers_name (person_id int primary key, person_name_id int);
+insert into temp_delivery_providers_name (person_id, person_name_id)
+select pn.person_id, min(pn.person_name_id)
+from person_name pn
+inner join (select distinct person_id from temp_delivery_providers) p on p.person_id = pn.person_id
+where pn.voided = 0
+group by pn.person_id;
+
+update temp_delivery x
+inner join temp_delivery_providers p on p.encounter_id = x.encounter_id
+inner join temp_delivery_providers_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set x.provider = concat(pn.given_name, ' ', pn.family_name);
+
+-- the MCH enrollment active on the encounter date, as patient_program_id_from_encounter() picks it:
+-- candidate enrollments once, then the latest enrolled per encounter
+drop temporary table if exists temp_delivery_programs;
+create temporary table temp_delivery_programs
+select distinct t.encounter_id, pp.patient_program_id, pp.date_enrolled
+from temp_delivery t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join patient_program pp on pp.patient_id = t.patient_id
+    and pp.program_id = @mch_program
+    and date(pp.date_enrolled) <= date(e.encounter_datetime)
+    and (date(pp.date_completed) >= date(e.encounter_datetime) or pp.date_completed is null);
+create index temp_delivery_programs_ei on temp_delivery_programs(encounter_id, date_enrolled, patient_program_id);
+
+update temp_delivery t
+set mch_program_id =
+    (select p.patient_program_id from temp_delivery_programs p
+     where p.encounter_id = t.encounter_id
+     order by p.date_enrolled desc, p.patient_program_id desc limit 1);
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
-select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text,o.value_datetime, o.comments, o.date_created  
+select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text,o.value_datetime, o.comments, o.date_created, o.obs_datetime
 from obs o
  inner join temp_delivery t on t.encounter_id = o.encounter_id
 where o.voided = 0
@@ -215,6 +329,7 @@ where o.voided = 0
 create index temp_obs_ci1 on temp_obs(encounter_id,value_coded);
 create index temp_obs_ci2 on temp_obs(encounter_id,concept_id);
 create index temp_obs_ci3 on temp_obs(obs_group_id,concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
 
 set @yes = concept_from_mapping('PIH','YES');
 set @no = concept_from_mapping('PIH','NO');
@@ -322,7 +437,28 @@ set t.delivery_datetime = o.delivery_datetime,
 	t.C_section_with_tubal_ligation = o.C_section_with_tubal_ligation,
 	t.Caesarean_hysterectomy = o.Caesarean_hysterectomy	;
 
-update temp_delivery set Other_hemorrhage_details = obs_from_group_id_comment_from_temp(obs_group_id_of_coded_answer(encounter_id,'CIEL','150802'), 'PIH','3064');
+-- Other_hemorrhage_details: the group of the latest (obs_datetime, obs_id) obs answered "other hemorrhage", as
+-- obs_group_id_of_coded_answer() picks it, then the comment of the diagnosis obs in that group (latest entered if
+-- several; obs_from_group_id_comment_from_temp() failed the job then)
+set @c_ciel_150802 = concept_from_mapping('CIEL','150802');
+drop temporary table if exists temp_delivery_other_hem;
+create temporary table temp_delivery_other_hem (encounter_id int primary key, obs_group_id int, obs_id int);
+insert into temp_delivery_other_hem (encounter_id)
+select distinct encounter_id from temp_obs where value_coded = @c_ciel_150802;
+
+update temp_delivery_other_hem h
+set h.obs_group_id =
+    (select o.obs_group_id from temp_obs o
+     where o.encounter_id = h.encounter_id and o.value_coded = @c_ciel_150802
+     order by o.obs_datetime desc, o.obs_id desc limit 1);
+
+update temp_delivery_other_hem h
+set h.obs_id = (select max(o.obs_id) from temp_obs o where o.obs_group_id = h.obs_group_id and o.concept_id = @dx);
+
+update temp_delivery t
+inner join temp_delivery_other_hem h on h.encounter_id = t.encounter_id
+inner join temp_obs o on o.obs_id = h.obs_id
+set t.Other_hemorrhage_details = o.comments;
 
 -- findings for baby and mom
 set @baby_Malpresentation_of_fetus = concept_from_mapping('CIEL','115939');
@@ -415,12 +551,14 @@ set t.baby_Malpresentation_of_fetus = o.baby_Malpresentation_of_fetus,
 	t.mom_Other_finding = o.mom_Other_finding,
 	t.mom_Other_finding_details = o.mom_Other_finding_details;
 
-update temp_delivery set Mental_health_assessment = obs_value_coded_list_from_temp(encounter_id,'PIH','10594',@locale);
+set @c_pih_10594 = concept_from_mapping('PIH','10594');
+set @c_ciel_1585 = concept_from_mapping('CIEL','1585');
+update temp_delivery set Mental_health_assessment = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_10594, @locale);
 
-update temp_delivery set Birth_1_obs_group_id = obs_id_from_temp(encounter_id,'CIEL','1585', 0);
-update temp_delivery set Birth_2_obs_group_id = obs_id_from_temp(encounter_id,'CIEL','1585', 1);
-update temp_delivery set Birth_3_obs_group_id = obs_id_from_temp(encounter_id,'CIEL','1585', 2);
-update temp_delivery set Birth_4_obs_group_id = obs_id_from_temp(encounter_id,'CIEL','1585', 3);
+update temp_delivery set Birth_1_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_ciel_1585, 0);
+update temp_delivery set Birth_2_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_ciel_1585, 1);
+update temp_delivery set Birth_3_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_ciel_1585, 2);
+update temp_delivery set Birth_4_obs_group_id = obs_id_from_temp_using_concept_id(encounter_id, @c_ciel_1585, 3);
 
 set @Birth_outcome = concept_from_mapping('CIEL','161033');
 set @Birth_weight = concept_from_mapping('CIEL','5916');
@@ -471,8 +609,8 @@ max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_neonat
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 1 
          when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 0 end) "Birth_4_macerated_fetus"         
 from temp_obs o
-inner join temp_delivery t on o.person_id = t.patient_id
-group by encounter_id;
+inner join temp_delivery t on t.encounter_id = o.encounter_id
+group by o.encounter_id;
 
 create index temp_obs_collated_ei on temp_obs_collated(encounter_id);
 
@@ -532,6 +670,8 @@ max(case when concept_id = @return_visit_date then value_datetime end) "return_v
 from temp_obs o
 group by encounter_id;
 
+create index temp_obs_collated_ei on temp_obs_collated(encounter_id);
+
 update temp_delivery t 
 inner join temp_obs_collated o on o.encounter_id = t.encounter_id
 set t.number_prenatal_visits = o.number_prenatal_visits,
@@ -579,13 +719,20 @@ select obs_group_id, concept_id, max(obs_id) as obs_id from temp_dx where obs_gr
 create index temp_dx_latest_ci on temp_dx_latest (obs_group_id, concept_id);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 0)
-set diagnosis_1_obs_group_id = tdx.obs_id;	
+-- diagnosis groups numbered per encounter in obs_id order (n = 1 for the lowest), by counting earlier groups (P4, P11)
+drop temporary table if exists temp_dx_groups;
+create temporary table temp_dx_groups (encounter_id int, obs_id int, n int);
+insert into temp_dx_groups (encounter_id, obs_id, n)
+select d.encounter_id, d.obs_id, count(e.obs_id) + 1
+from temp_dx d
+left outer join temp_dx_dup e on e.encounter_id = d.encounter_id and e.concept_id = d.concept_id and e.obs_id < d.obs_id
+where d.concept_id = @c_pih_7539
+group by d.encounter_id, d.obs_id;
+create index temp_dx_groups_en on temp_dx_groups(encounter_id, n);
+
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 1
+set t.diagnosis_1_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_1_obs_group_id and l.concept_id =  @c_pih_3064
@@ -607,13 +754,9 @@ set t.diagnosis_1_primary = if(value_coded = @c_pih_7534,1, 0)
 ;
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 1)
-set diagnosis_2_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 2
+set t.diagnosis_2_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_2_obs_group_id and l.concept_id =  @c_pih_3064
@@ -634,13 +777,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_2_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 2)
-set diagnosis_3_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 3
+set t.diagnosis_3_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_3_obs_group_id and l.concept_id =  @c_pih_3064
@@ -661,13 +800,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_3_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 3)
-set diagnosis_4_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 4
+set t.diagnosis_4_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_4_obs_group_id and l.concept_id =  @c_pih_3064
@@ -688,13 +823,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_4_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 4)
-set diagnosis_5_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 5
+set t.diagnosis_5_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_5_obs_group_id and l.concept_id =  @c_pih_3064
@@ -715,13 +846,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_5_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 5)
-set diagnosis_6_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 6
+set t.diagnosis_6_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_6_obs_group_id and l.concept_id =  @c_pih_3064
@@ -742,13 +869,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_6_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 6)
-set diagnosis_7_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 7
+set t.diagnosis_7_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_7_obs_group_id and l.concept_id =  @c_pih_3064
@@ -769,13 +892,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_7_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 7)
-set diagnosis_8_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 8
+set t.diagnosis_8_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_8_obs_group_id and l.concept_id =  @c_pih_3064
@@ -796,13 +915,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_8_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 8)
-set diagnosis_9_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 9
+set t.diagnosis_9_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_9_obs_group_id and l.concept_id =  @c_pih_3064
@@ -823,13 +938,9 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_9_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
-	(select obs_id from temp_dx_dup tdd
-	where tdd.encounter_id = t.encounter_id
-	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 9)
-set diagnosis_10_obs_group_id = tdx.obs_id;	
+update temp_delivery t
+inner join temp_dx_groups g on g.encounter_id = t.encounter_id and g.n = 10
+set t.diagnosis_10_obs_group_id = g.obs_id;
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_10_obs_group_id and l.concept_id =  @c_pih_3064
