@@ -20,14 +20,19 @@ last_sourced_obs_datapoint_created_on           DATETIME
 INSERT INTO temp_last_created_datapoints_sourced(last_sourced_patient_datapoint_created_on)
 SELECT MAX(date_created) FROM patient WHERE voided = 0;
 
-UPDATE temp_last_created_datapoints_sourced SET last_sourced_encounter_datapoint_created_on =  (SELECT MAX(date_created) FROM encounter WHERE voided = 0);
+SET @last_encounter_created = (SELECT MAX(date_created) FROM encounter WHERE voided = 0);
+SET @last_obs_created = (SELECT MAX(date_created) FROM obs WHERE voided = 0);
+SET @backup_datetime = global_property_value('percona_backup_date', null);
+SET @restore_datetime = global_property_value('percona_restore_date', null);
 
-UPDATE temp_last_created_datapoints_sourced SET last_sourced_obs_datapoint_created_on = (SELECT MAX(date_created) FROM obs WHERE voided = 0);
+UPDATE temp_last_created_datapoints_sourced SET last_sourced_encounter_datapoint_created_on = @last_encounter_created;
+
+UPDATE temp_last_created_datapoints_sourced SET last_sourced_obs_datapoint_created_on = @last_obs_created;
 
 update temp_last_created_datapoints_sourced
-set backup_datetime = global_property_value('percona_backup_date', null);
+set backup_datetime = @backup_datetime;
 
 update temp_last_created_datapoints_sourced
-set restore_datetime = global_property_value('percona_restore_date', null);
+set restore_datetime = @restore_datetime;
 
 SELECT * FROM temp_last_created_datapoints_sourced;
