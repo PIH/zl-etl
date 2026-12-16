@@ -39,7 +39,8 @@ CREATE TEMPORARY TABLE temp_vitals
 insert into temp_vitals(patient_id, encounter_id, visit_id, encounter_datetime, date_entered, creator, encounter_location_id)   
 select e.patient_id,  e.encounter_id, e.visit_id, e.encounter_datetime, e.date_created, e.creator, e.location_id  from encounter e
 where e.encounter_type = @vitals_encounter
-and e.voided = 0;
+and e.voided = 0
+order by e.encounter_id;
 
 create index temp_vitals_ei on temp_vitals(encounter_id);
 
