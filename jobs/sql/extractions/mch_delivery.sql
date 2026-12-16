@@ -580,7 +580,7 @@ max(case when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_APGAR_
 max(case when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @yes then 1
          when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @no then 0 end) "Birth_1_neonatal_resuscitation",
 max(case when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 1 
-         when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 0 end) "Birth_1_macerated_fetus",
+         when obs_group_id = Birth_1_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @no then 0 end) "Birth_1_macerated_fetus",
 max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_outcome then concept_name(value_coded, @locale) end) "Birth_2_outcome",
 max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_weight then value_numeric end) "Birth_2_weight",
 max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_APGAR_5_minute then value_numeric end) "Birth_2_APGAR_5_minute",
@@ -589,7 +589,7 @@ max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_APGAR_
 max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @yes then 1
          when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @no then 0 end) "Birth_2_neonatal_resuscitation",
 max(case when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 1 
-         when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 0 end) "Birth_2_macerated_fetus",
+         when obs_group_id = Birth_2_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @no then 0 end) "Birth_2_macerated_fetus",
 max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_outcome then concept_name(value_coded, @locale) end) "Birth_3_outcome",
 max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_weight then value_numeric end) "Birth_3_weight",
 max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_APGAR_5_minute then value_numeric end) "Birth_3_APGAR_5_minute",
@@ -598,7 +598,7 @@ max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_APGAR_
 max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @yes then 1
          when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @no then 0 end) "Birth_3_neonatal_resuscitation",
 max(case when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 1 
-         when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 0 end) "Birth_3_macerated_fetus",
+         when obs_group_id = Birth_3_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @no then 0 end) "Birth_3_macerated_fetus",
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_outcome then concept_name(value_coded, @locale) end) "Birth_4_outcome",
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_weight then value_numeric end) "Birth_4_weight",
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_APGAR_5_minute then value_numeric end) "Birth_4_APGAR_5_minute",
@@ -607,7 +607,7 @@ max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_APGAR_
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @yes then 1
          when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_neonatal_resuscitation and value_coded = @no then 0 end) "Birth_4_neonatal_resuscitation",
 max(case when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 1 
-         when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @yes then 0 end) "Birth_4_macerated_fetus"         
+         when obs_group_id = Birth_4_obs_group_id and concept_id = @Birth_macerated_fetus and value_coded = @no then 0 end) "Birth_4_macerated_fetus"         
 from temp_obs o
 inner join temp_delivery t on t.encounter_id = o.encounter_id
 group by o.encounter_id;
