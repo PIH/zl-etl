@@ -63,6 +63,48 @@ patient_url                       text,
 index temp_patients_pri (registration_encounter_id)
 );
 
+-- each patient's preferred name and address, picked once per patient (P4)
+drop temporary table if exists temp_pt_name_address;
+create temporary table temp_pt_name_address
+(patient_id        int(11) primary key,
+ person_name_id    int(11),
+ person_address_id int(11));
+insert into temp_pt_name_address (patient_id, person_name_id, person_address_id)
+select pt.patient_id,
+      (select n2.person_name_id from person_name n2
+       where n2.person_id = pt.patient_id
+       order by n2.preferred desc, n2.date_created desc, n2.person_name_id desc limit 1),
+      (select a2.person_address_id from person_address a2
+       where a2.person_id = pt.patient_id
+       order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1)
+from patient pt
+where pt.voided = 0;
+
+-- each patient's latest registration encounter (as latestEnc(): latest encounter_datetime, then highest
+-- encounter_id), in two grouped passes over encounter
+drop temporary table if exists temp_pt_reg_datetime;
+create temporary table temp_pt_reg_datetime
+(patient_id         int(11) primary key,
+ encounter_datetime datetime);
+insert into temp_pt_reg_datetime
+select patient_id, max(encounter_datetime)
+from encounter
+where voided = 0
+  and encounter_type in (select encounter_type_id from encounter_type where name = 'Enregistrement de patient')
+group by patient_id;
+
+drop temporary table if exists temp_pt_reg_encounter;
+create temporary table temp_pt_reg_encounter
+(patient_id   int(11) primary key,
+ encounter_id int(11));
+insert into temp_pt_reg_encounter
+select e.patient_id, max(e.encounter_id)
+from encounter e
+inner join temp_pt_reg_datetime r on r.patient_id = e.patient_id and r.encounter_datetime = e.encounter_datetime
+where e.voided = 0
+  and e.encounter_type in (select encounter_type_id from encounter_type where name = 'Enregistrement de patient')
+group by e.patient_id;
+
 -- ONE pass over patients: person, preferred name, preferred address, and the
 -- per-patient functions (identifiers, attributes, registration encounter).
 -- Replaces 11 separate full-table UPDATEs.
@@ -101,17 +143,13 @@ select
  patient_identifier(pt.patient_id, 'e66645eb-03a8-4991-b4ce-e87318e37566'),
  person_attribute_value(pt.patient_id, 'Telephone Number'),
  person_attribute_value(pt.patient_id, 'First Name of Mother'),
- latestEnc(pt.patient_id, 'Enregistrement de patient', null)
+ r.encounter_id
 from patient pt
 left join person p on p.person_id = pt.patient_id
-left join person_name n on n.person_name_id =
-      (select n2.person_name_id from person_name n2
-       where n2.person_id = pt.patient_id
-       order by n2.preferred desc, n2.date_created desc, n2.person_name_id desc limit 1)
-left join person_address a on a.person_address_id =
-      (select a2.person_address_id from person_address a2
-       where a2.person_id = pt.patient_id
-       order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1)
+left join temp_pt_name_address na on na.patient_id = pt.patient_id
+left join person_name n on n.person_name_id = na.person_name_id
+left join person_address a on a.person_address_id = na.person_address_id
+left join temp_pt_reg_encounter r on r.patient_id = pt.patient_id
 where pt.voided = 0;
 
 -- ---------------------------------------------------------------
