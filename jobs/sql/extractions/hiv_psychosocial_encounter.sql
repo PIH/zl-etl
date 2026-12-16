@@ -50,12 +50,32 @@ ORDER BY encounter_datetime desc;
 create index temp_hiv_encs_ei on temp_hiv_encs(encounter_id);
 
 
--- user entered: once per user
+-- user entered: person_name_of_user() inlined; the users' names copied once, picked per user
 DROP TEMPORARY TABLE IF EXISTS temp_users;
 CREATE TEMPORARY TABLE temp_users (creator int primary key, creator_name varchar(255));
 INSERT INTO temp_users (creator)
 SELECT DISTINCT creator FROM temp_hiv_encs;
-UPDATE temp_users SET creator_name = person_name_of_user(creator);
+
+DROP TEMPORARY TABLE IF EXISTS temp_user_names;
+CREATE TEMPORARY TABLE temp_user_names
+(user_id        int,
+ preferred      tinyint,
+ date_created   datetime,
+ person_name_id int,
+ user_name      varchar(255),
+ INDEX temp_user_names_u (user_id, preferred, date_created, person_name_id));
+INSERT INTO temp_user_names (user_id, preferred, date_created, person_name_id, user_name)
+SELECT u.user_id, pn.preferred, pn.date_created, pn.person_name_id, CONCAT(pn.given_name, ' ', pn.family_name)
+FROM temp_users tu
+INNER JOIN users u ON u.user_id = tu.creator
+INNER JOIN person_name pn ON pn.person_id = u.person_id
+WHERE pn.voided = 0;
+
+UPDATE temp_users tu
+SET tu.creator_name =
+      (SELECT n.user_name FROM temp_user_names n
+        WHERE n.user_id = tu.creator
+        ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1);
 
 UPDATE temp_hiv_encs t
 INNER JOIN temp_users u ON u.creator = t.creator
@@ -78,8 +98,18 @@ INNER JOIN encounter_provider ep ON ep.encounter_provider_id = p.encounter_provi
 INNER JOIN provider pv ON pv.provider_id = ep.provider_id
 SET p.person_id = pv.person_id;
 
+DROP TEMPORARY TABLE IF EXISTS temp_provider_names;
+CREATE TEMPORARY TABLE temp_provider_names (person_id int primary key, person_name_id int);
+INSERT INTO temp_provider_names (person_id, person_name_id)
+SELECT pn.person_id, min(pn.person_name_id)
+FROM person_name pn
+INNER JOIN (SELECT DISTINCT person_id FROM temp_enc_provider) p ON p.person_id = pn.person_id
+WHERE pn.voided = 0
+GROUP BY pn.person_id;
+
 UPDATE temp_enc_provider p
-SET p.person_name_id = (SELECT min(pn.person_name_id) FROM person_name pn WHERE pn.person_id = p.person_id AND pn.voided = 0);
+INNER JOIN temp_provider_names n ON n.person_id = p.person_id
+SET p.person_name_id = n.person_name_id;
 
 UPDATE temp_hiv_encs t
 INNER JOIN temp_enc_provider p ON p.encounter_id = t.encounter_id
@@ -91,7 +121,29 @@ DROP TEMPORARY TABLE IF EXISTS temp_emrids;
 CREATE TEMPORARY TABLE temp_emrids (patient_id int primary key, emr_id varchar(50));
 INSERT INTO temp_emrids (patient_id)
 SELECT DISTINCT patient_id FROM temp_hiv_encs;
-UPDATE temp_emrids SET emr_id = patient_identifier(patient_id, 'a541af1e-105c-40bf-b345-ba1fd6a59b85');
+
+-- patient_identifier() inlined: the patients' ZL EMR IDs copied once, picked per patient
+DROP TEMPORARY TABLE IF EXISTS temp_psy_identifiers;
+CREATE TEMPORARY TABLE temp_psy_identifiers
+(patient_id            int,
+ preferred             tinyint,
+ date_created          datetime,
+ patient_identifier_id int,
+ identifier            varchar(50),
+ INDEX temp_psy_identifiers_p (patient_id, preferred, date_created, patient_identifier_id));
+INSERT INTO temp_psy_identifiers (patient_id, preferred, date_created, patient_identifier_id, identifier)
+SELECT i.patient_id, i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+FROM patient_identifier i
+INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_emrids e ON e.patient_id = i.patient_id
+WHERE (it.name = 'a541af1e-105c-40bf-b345-ba1fd6a59b85' OR it.uuid = 'a541af1e-105c-40bf-b345-ba1fd6a59b85')
+  AND i.voided = 0;
+
+UPDATE temp_emrids e
+SET e.emr_id =
+      (SELECT i.identifier FROM temp_psy_identifiers i
+        WHERE i.patient_id = e.patient_id
+        ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 UPDATE temp_hiv_encs t
 INNER JOIN temp_emrids e ON e.patient_id = t.patient_id
