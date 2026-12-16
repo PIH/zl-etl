@@ -107,8 +107,8 @@ where e.voided = 0
   and e.encounter_type in (select encounter_type_id from encounter_type where name = 'Enregistrement de patient')
 group by e.patient_id;
 
--- ONE pass over patients: person, preferred name, preferred address, and the
--- per-patient functions (identifiers, attributes, registration encounter).
+-- ONE pass over patients: person, preferred name, preferred address and registration encounter
+-- (identifiers and attributes are picked below).
 -- Replaces 11 separate full-table UPDATEs.
 insert into temp_patients
 (patient_id, last_modified_patient,
@@ -140,11 +140,11 @@ select
  a.address3,
  a.address1,
  COALESCE(a.date_changed, a.date_created),
- patient_identifier(pt.patient_id, 'a541af1e-105c-40bf-b345-ba1fd6a59b85'),
- patient_identifier(pt.patient_id, '139766e8-15f5-102d-96e4-000c29c2a5d7'),
- patient_identifier(pt.patient_id, 'e66645eb-03a8-4991-b4ce-e87318e37566'),
- person_attribute_value(pt.patient_id, 'Telephone Number'),
- person_attribute_value(pt.patient_id, 'First Name of Mother'),
+ null,
+ null,
+ null,
+ null,
+ null,
  r.encounter_id
 from patient pt
 left join person p on p.person_id = pt.patient_id
@@ -153,6 +153,64 @@ left join person_name n on n.person_name_id = na.person_name_id
 left join person_address a on a.person_address_id = na.person_address_id
 left join temp_pt_reg_encounter r on r.patient_id = pt.patient_id
 where pt.voided = 0;
+
+set @emr_id_type = (select patient_identifier_type_id from patient_identifier_type
+    where name = 'a541af1e-105c-40bf-b345-ba1fd6a59b85' or uuid = 'a541af1e-105c-40bf-b345-ba1fd6a59b85' order by patient_identifier_type_id limit 1);
+set @hiv_emr_id_type = (select patient_identifier_type_id from patient_identifier_type
+    where name = '139766e8-15f5-102d-96e4-000c29c2a5d7' or uuid = '139766e8-15f5-102d-96e4-000c29c2a5d7' order by patient_identifier_type_id limit 1);
+set @dossier_id_type = (select patient_identifier_type_id from patient_identifier_type
+    where name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566' order by patient_identifier_type_id limit 1);
+-- candidate identifiers of the job's patients, picked per patient below in patient_identifier()'s /
+-- dosid()'s own order (P6: one read of patient_identifier, then picks from an indexed temp table)
+drop temporary table if exists temp_pt_ids;
+create temporary table temp_pt_ids
+(
+ patient_identifier_id int(11) primary key,
+ patient_id            int(11),
+ identifier_type       int(11),
+ identifier            varchar(50),
+ preferred             tinyint(1),
+ date_created          datetime,
+ index temp_pt_ids_pt (patient_id, identifier_type)
+);
+insert into temp_pt_ids
+select i.patient_identifier_id, i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join temp_patients pts on pts.patient_id = i.patient_id
+where i.voided = 0
+and i.identifier_type in (@emr_id_type, @hiv_emr_id_type, @dossier_id_type);
+
+-- as patient_identifier(): latest preferred identifier of each type
+update temp_patients t set t.emr_id = (select i.identifier from temp_pt_ids i where i.patient_id = t.patient_id and i.identifier_type = @emr_id_type
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_patients t set t.hiv_emr_id = (select i.identifier from temp_pt_ids i where i.patient_id = t.patient_id and i.identifier_type = @hiv_emr_id_type
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_patients t set t.dossier_id = (select i.identifier from temp_pt_ids i where i.patient_id = t.patient_id and i.identifier_type = @dossier_id_type
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+
+-- telephone / mother's name as person_attribute_value(): candidate attributes copied once,
+-- then the latest picked per patient in its order
+drop temporary table if exists temp_pt_attrs;
+create temporary table temp_pt_attrs
+(
+ person_attribute_id int(11) primary key,
+ person_id           int(11),
+ att_name            varchar(50),
+ value               varchar(50),
+ date_created        datetime,
+ index temp_pt_attrs_p (person_id, att_name)
+);
+insert into temp_pt_attrs
+select a.person_attribute_id, a.person_id, pat.name, a.value, a.date_created
+from person_attribute a
+inner join person_attribute_type pat on pat.person_attribute_type_id = a.person_attribute_type_id
+where a.voided = 0
+and pat.name in ('Telephone Number', 'First Name of Mother');
+
+update temp_patients t set t.telephone_number = (select a.value from temp_pt_attrs a where a.person_id = t.patient_id and a.att_name = 'Telephone Number'
+     order by a.date_created desc, a.person_attribute_id desc limit 1);
+update temp_patients t set t.mothers_first_name = (select a.value from temp_pt_attrs a where a.person_id = t.patient_id and a.att_name = 'First Name of Mother'
+     order by a.date_created desc, a.person_attribute_id desc limit 1);
 
 -- ---------------------------------------------------------------
 -- 2. Lookup tables, each keyed by a primary key
@@ -163,16 +221,39 @@ drop temporary table if exists user_names;
 create temporary table user_names
 (user_id   int(11) primary key,
  user_name varchar(511));
-insert into user_names
-select user_id, person_name_of_user(user_id) from users;
+insert into user_names (user_id)
+select user_id from users;
 
--- location names (once per location, same location_name() function)
+-- user names as person_name_of_user(): candidate names copied once, then picked per user in its order
+drop temporary table if exists temp_pt_user_names;
+create temporary table temp_pt_user_names
+(
+ user_id        int(11),
+ person_name_id int(11),
+ preferred      tinyint(1),
+ date_created   datetime,
+ given_name     varchar(50),
+ family_name    varchar(50),
+ index temp_pt_user_names_u (user_id)
+);
+insert into temp_pt_user_names
+select u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0
+where u.user_id in (select user_id from user_names);
+
+update user_names t
+set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_pt_user_names n
+                   where n.user_id = t.user_id
+                   order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
+
+-- location names (once per location, as location_name())
 drop temporary table if exists temp_pt_location_names;
 create temporary table temp_pt_location_names
 (location_id   int(11) primary key,
  location_name varchar(255));
 insert into temp_pt_location_names
-select location_id, location_name(location_id) from location;
+select location_id, name from location;
 
 -- first / last encounter date: one grouped pass over encounter
 -- (replaces two correlated subqueries per patient; voided encounters
