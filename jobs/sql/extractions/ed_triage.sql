@@ -211,9 +211,10 @@ inner join obs o on o.obs_id = l.obs_id
 set t.Diastolic_Blood_Pressure = o.value_numeric;
 
 set @temp = concept_from_mapping('PIH','TEMPERATURE (C)');
+set @c_pih_temperature_c = concept_from_mapping('PIH','TEMPERATURE (C)');
 update temp_ED_Triage t
 inner join temp_ed_triage_latest_obs l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('PIH','TEMPERATURE (C)')
+and l.concept_id =@c_pih_temperature_c
 inner join obs o on o.obs_id = l.obs_id
 set t.Temperature_C = o.value_numeric;
 
@@ -238,9 +239,10 @@ set t.Response = concept_name(o.value_coded,@locale);
 
 
 set @trauma = concept_from_mapping('PIH','Traumatic Injury');
+set @c_pih_triage_diagnosis = concept_from_mapping('PIH','Triage diagnosis');
 update temp_ED_Triage t
 inner join obs o on o.encounter_id = t.encounter_id and o.voided =0
-  and o.concept_id =concept_from_mapping('PIH','Triage diagnosis')
+  and o.concept_id =@c_pih_triage_diagnosis
   and o.value_coded = @trauma
 set t.Trauma_Present = concept_name(o.value_coded,@locale);
 

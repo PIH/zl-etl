@@ -356,23 +356,27 @@ CREATE TEMPORARY TABLE temp_covid_lab_app_latest (encounter_id INT, concept_id I
 SELECT encounter_id, concept_id, MAX(obs_id) AS obs_id FROM temp_final_covid_lab_encounters WHERE obs_id IS NOT NULL GROUP BY encounter_id, concept_id;
 
 ### Antibody lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853')
+set @c_ciel_165853 = concept_from_mapping('CIEL','165853');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165853
     INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
     SET antibody_results = CONCEPT_NAME(tfc.value_coded, 'en'),
         tcl.obs_id = tfc.obs_id;
 
 ### Antigen lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852')
+set @c_ciel_165852 = concept_from_mapping('CIEL','165852');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165852
     INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
     SET antigen_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### RT PCR lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840')
+set @c_ciel_165840 = concept_from_mapping('CIEL','165840');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165840
     INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
     SET pcr_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### Gene expert lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865')
+set @c_ciel_165865 = concept_from_mapping('CIEL','165865');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165865
     INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
     SET genexpert_results = CONCEPT_NAME(tfc.value_coded, 'en');
 

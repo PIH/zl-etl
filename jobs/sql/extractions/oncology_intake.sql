@@ -107,23 +107,26 @@ GROUP BY o.encounter_id, o.concept_id;
 CREATE INDEX temp_onc_obs_latest_ec ON temp_onc_obs_latest(encounter_id, concept_id);
 
 -- smoking
+set @c_pih_2545 = concept_from_mapping('PIH','2545');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','2545')
+AND l.concept_id = @c_pih_2545
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET smoking= value_coded_name(o.obs_id,'en');
 
 -- alcohol
+set @c_pih_1552 = concept_from_mapping('PIH','1552');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','1552')
+AND l.concept_id = @c_pih_1552
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET alcohol= value_coded_name(o.obs_id,'en');
 
 -- drugs
+set @c_pih_2546 = concept_from_mapping('PIH','2546');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','2546')
+AND l.concept_id = @c_pih_2546
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET drugs= value_coded_name(o.obs_id,'en');
 
@@ -137,41 +140,46 @@ UPDATE oncology_intake SET hiv_test= obs_value_coded_as_boolean(encounter_id,'PI
 
 
 -- hiv_test_date
+set @c_pih_1837 = concept_from_mapping('PIH','1837');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','1837')
+AND l.concept_id = @c_pih_1837
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET hiv_test_date= cast(value_datetime AS date) ;
 
 -- hiv_test_result
+set @c_pih_2169 = concept_from_mapping('PIH','2169');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','2169')
+AND l.concept_id = @c_pih_2169
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET hiv_test_result= value_coded_name(o.obs_id,'en') ;
 
 
 
 -- disposition
+set @c_pih_8620 = concept_from_mapping('PIH','8620');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','8620')
+AND l.concept_id = @c_pih_8620
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET disposition= value_coded_name(o.obs_id,'en') ;
 
 
 -- comment
+set @c_pih_10578 = concept_from_mapping('PIH','10578');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','10578')
+AND l.concept_id = @c_pih_10578
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET comment= value_text ;
 
 
 -- return_visit_date
+set @c_pih_5096 = concept_from_mapping('PIH','5096');
 UPDATE oncology_intake oi INNER JOIN temp_onc_obs_latest l
 ON l.encounter_id =oi.encounter_id
-AND l.concept_id = concept_from_mapping('PIH','5096')
+AND l.concept_id = @c_pih_5096
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET next_visit_date= cast(value_datetime AS date);
 
@@ -190,9 +198,10 @@ SET ecog_obs_group_id = (
 );
 
 -- ecog_status
+set @c_pih_10358 = concept_from_mapping('PIH','10358');
 UPDATE oncology_intake oi INNER JOIN obs o 
 ON o.encounter_id =oi.encounter_id
--- AND o.concept_id = concept_from_mapping('PIH','10358')
+-- AND o.concept_id = @c_pih_10358
 AND o.voided =0
 SET ecog_status = obs_from_group_id_value_numeric(ecog_obs_group_id, 'PIH','10358');
 
@@ -222,9 +231,10 @@ SET zldsi_obs_group_id = (
 );
 
 -- zldsi_status
+set @c_pih_10584 = concept_from_mapping('PIH','10584');
 UPDATE oncology_intake oi INNER JOIN obs o 
 ON o.encounter_id =oi.encounter_id
--- AND o.concept_id = concept_from_mapping('PIH','10584')
+-- AND o.concept_id = @c_pih_10584
 AND o.voided =0
 SET zldsi_status =  obs_from_group_id_value_numeric(zldsi_obs_group_id, 'PIH','10584');
 

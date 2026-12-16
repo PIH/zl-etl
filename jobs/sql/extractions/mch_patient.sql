@@ -62,12 +62,15 @@ UPDATE temp_od_encounters t JOIN encounter e ON t.last_encounter_id = e.encounte
 UPDATE temp_od_encounters t
 SET t.encounter_type_name = ENCOUNTER_TYPE_NAME(last_encounter_id);
 
-UPDATE temp_od_encounters te JOIN temp_obs o ON te.last_encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of HUM visit')
-    AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT') AND o.voided = 0
+set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
+set @c_pih_anc_visit = concept_from_mapping('PIH','ANC VISIT');
+UPDATE temp_od_encounters te JOIN temp_obs o ON te.last_encounter_id = o.encounter_id AND concept_id = @c_pih_type_of_hum_visit
+    AND value_coded = @c_pih_anc_visit AND o.voided = 0
     SET antenatal_visit = 1; -- yes
 
 -- estimated_delivery_date
-UPDATE temp_od_encounters te JOIN temp_obs_latest l ON te.last_encounter_id = l.encounter_id AND l.concept_id = CONCEPT_FROM_MAPPING('PIH', 'ESTIMATED DATE OF CONFINEMENT')
+set @c_pih_estimated_date_of_confinement = concept_from_mapping('PIH','ESTIMATED DATE OF CONFINEMENT');
+UPDATE temp_od_encounters te JOIN temp_obs_latest l ON te.last_encounter_id = l.encounter_id AND l.concept_id = @c_pih_estimated_date_of_confinement
     JOIN temp_obs o ON o.obs_id = l.obs_id AND o.voided = 0
     SET estimated_delivery_date = DATE(value_datetime);
 

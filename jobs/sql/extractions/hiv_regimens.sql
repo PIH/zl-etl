@@ -126,8 +126,9 @@ set t.duration_units = concept_name(duration_unit_id, @locale);
 
 
 -- add art treatment line (the latest entered obs in the encounter)
+set @c_ciel_166073 = concept_from_mapping('CIEL','166073');
 update temp_HIV_regimens t
-inner join (select encounter_id, max(obs_id) obs_id from obs where voided =0 and concept_id = concept_from_mapping('CIEL','166073')
+inner join (select encounter_id, max(obs_id) obs_id from obs where voided =0 and concept_id = @c_ciel_166073
   group by encounter_id) l on l.encounter_id = t.encounter_id
 inner join obs o on o.obs_id = l.obs_id
 set art_treatment_line = concept_name(o.value_coded,'en'); 

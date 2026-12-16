@@ -607,8 +607,9 @@ UPDATE temp_hiv_pmtct_visit t SET tb_screening_date = (SELECT tb_screening_date 
 
 set @yes = concept_from_mapping('PIH','1065');
 set @no = concept_from_mapping('PIH','1066');
+set @c_pih_14990 = concept_from_mapping('PIH','14990');
 UPDATE 	temp_hiv_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','14990')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_14990
 inner join obs o on o.obs_id = l.obs_id
 set delivery = 
 	CASE  o.value_coded
@@ -617,8 +618,9 @@ set delivery =
 	END;
 	
 
+set @c_pih_5599 = concept_from_mapping('PIH','5599');
 UPDATE 	temp_hiv_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','5599')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_5599
 inner join obs o on o.obs_id = l.obs_id
 set delivery_datetime = o.value_datetime;
 

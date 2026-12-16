@@ -184,20 +184,23 @@ INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET next_visit_date = o.value_datetime;
 
 -- breastfeeding data
+set @c_pih_13642 = concept_from_mapping('PIH','13642');
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','13642')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_13642
 inner join temp_obs o on o.obs_id = l.obs_id
 set breastfeeding_status = concept_name(o.value_coded, @locale);
 
+set @c_pih_6889 = concept_from_mapping('PIH','6889');
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','6889')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_6889
 inner join temp_obs o on o.obs_id = l.obs_id
 set last_breastfeeding_date = o.value_datetime;
 
 set @yes = concept_from_mapping('PIH','1065');
 set @no = concept_from_mapping('PIH','1066');
+set @c_pih_14990 = concept_from_mapping('PIH','14990');
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','14990')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_14990
 inner join temp_obs o on o.obs_id = l.obs_id
 set delivery = 
 	CASE  o.value_coded
@@ -206,8 +209,9 @@ set delivery =
 	END;
 	
 
+set @c_pih_5599 = concept_from_mapping('PIH','5599');
 UPDATE 	temp_pmtct_visit t
-inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = concept_from_mapping('PIH','5599')
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @c_pih_5599
 inner join temp_obs o on o.obs_id = l.obs_id
 set delivery_datetime = o.value_datetime;
 

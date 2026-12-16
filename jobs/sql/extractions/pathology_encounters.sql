@@ -213,6 +213,8 @@ set process_user_entered = concat(given_name, ' ', family_name);
 update temp_pathology t
 set specimen_accession_number = obs_value_text_from_temp(t.encounter_id, 'PIH','10840'); 
 
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_pathology t
 inner join (select encounter_id, max(obs_id) obs_id from temp_obs
 	where voided = 0
@@ -221,8 +223,8 @@ inner join (select encounter_id, max(obs_id) obs_id from temp_obs
 inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston = 
 	CASE o.value_coded
-		WHEN concept_from_mapping('PIH','YES') then 1
-		WHEN concept_from_mapping('PIH','NO') then 0
+		WHEN @c_pih_yes then 1
+		WHEN @c_pih_no then 0
 	END  ;
 
 update temp_pathology t
@@ -237,15 +239,18 @@ set t.specimen_to_boston_date = o.value_datetime  ;
 update temp_pathology t
 set specimen_to_pop_obs_groupid = obs_id_from_temp(t.encounter_id, 'PIH','14315',0);
 
+set @c_pih_7817 = concept_from_mapping('PIH','7817');
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_pathology t
 inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
-	where concept_id = concept_from_mapping('PIH','7817')
+	where concept_id = @c_pih_7817
 	group by obs_group_id) l on l.obs_group_id = t.specimen_to_pop_obs_groupid -- latest entered (P10)
 inner join obs o on o.obs_id = l.obs_id
 set specimen_to_pap =
 	CASE o.value_coded
-		WHEN concept_from_mapping('PIH','YES') then 1
-		WHEN concept_from_mapping('PIH','NO') then 0
+		WHEN @c_pih_yes then 1
+		WHEN @c_pih_no then 0
 	END
 ;
 

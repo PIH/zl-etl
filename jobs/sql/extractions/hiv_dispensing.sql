@@ -119,42 +119,48 @@ update temp_HIV_dispensing t set dispense_date_descending =
        and (c.dispense_date > t.dispense_date
             or (c.dispense_date = t.dispense_date and c.encounter_id > t.encounter_id))) + 1;
 
+set @c_pih_12071 = concept_from_mapping('PIH','12071');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('PIH',12071)
+and l.concept_id =@c_pih_12071
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.dispensed_to = concept_name(o.value_coded,'en');
 
+set @c_pih_13276 = concept_from_mapping('PIH','13276');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('PIH','13276')
+and l.concept_id =@c_pih_13276
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.dispensed_accompagnateur = value_text;
 
+set @c_ciel_166073 = concept_from_mapping('CIEL','166073');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('CIEL',166073)
+and l.concept_id =@c_ciel_166073
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.current_art_treatment_line = concept_name(o.value_coded,'en');
 
+set @c_ciel_5096 = concept_from_mapping('CIEL','5096');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('CIEL',5096)
+and l.concept_id =@c_ciel_5096
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.next_dispense_date = value_datetime;
 
+set @c_pih_3102 = concept_from_mapping('PIH','3102');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('PIH',3102)
+and l.concept_id =@c_pih_3102
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.months_dispensed = value_numeric;
 
 update temp_HIV_dispensing
 set is_current_mmd = if(months_dispensed >= 3, 'Y','N');
 
+set @c_pih_3277 = concept_from_mapping('PIH','3277');
 update temp_HIV_dispensing t
 inner join temp_obs_latest l on l.encounter_id = t.encounter_id
-and l.concept_id =concept_from_mapping('PIH',3277)
+and l.concept_id =@c_pih_3277
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.regimen_match = if(concept_name(o.value_coded,'en') = 'Yes',1,0);
 
@@ -214,152 +220,182 @@ where obs_group_id is not null
 group by encounter_id, value_coded;
 
 -- ARV#1 med and quantity
+set @c_pih_3013 = concept_from_mapping('PIH','3013');
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',3013)
+  and g.value_coded =@c_pih_3013
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1282)
+  and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_1_med_short_name = concept_name(o.value_coded,'en'),
     arv_1_med = drugName(o.value_drug);
 
+set @c_pih_3013 = concept_from_mapping('PIH','3013');
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',3013)
+  and g.value_coded =@c_pih_3013
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1443)
+  and  l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_1_quantity = o.value_numeric;
 
 -- ARV#2 med and quantity
+set @c_pih_2848 = concept_from_mapping('PIH','2848');
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',2848)
+  and g.value_coded =@c_pih_2848
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1282)
+  and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_2_med_short_name = concept_name(o.value_coded,'en'),
     arv_2_med = drugName(o.value_drug);
 
+set @c_pih_2848 = concept_from_mapping('PIH','2848');
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',2848)
+  and g.value_coded =@c_pih_2848
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1443)
+  and  l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_2_quantity = o.value_numeric;
 
 -- ARV#3 med and quantity
+set @c_pih_13960 = concept_from_mapping('PIH','13960');
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',13960)
+  and g.value_coded =@c_pih_13960
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1282)
+  and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_3_med_short_name = concept_name(o.value_coded,'en'),
     arv_3_med = drugName(o.value_drug);
 
+set @c_pih_13960 = concept_from_mapping('PIH','13960');
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',13960)
+  and g.value_coded =@c_pih_13960
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1443)
+  and  l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set arv_3_quantity = o.value_numeric;
 
 -- ARV#3 med and quantity
+set @c_pih_766 = concept_from_mapping('PIH','766');
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',766)
+  and g.value_coded =@c_pih_766
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1282)
+  and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set b6_med_short_name = concept_name(o.value_coded,'en'),
     b6_med = drugName(o.value_drug);
 
+set @c_pih_766 = concept_from_mapping('PIH','766');
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',766)
+  and g.value_coded =@c_pih_766
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1443)
+  and  l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set b6_quantity = o.value_numeric;
 
 -- TMS med and quantity
+set @c_pih_3120 = concept_from_mapping('PIH','3120');
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',3120)
+  and g.value_coded =@c_pih_3120
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1282)
+  and  l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set tms_1_med_short_name = concept_name(o.value_coded,'en'),
     tms_1_med = drugName(o.value_drug);
 
+set @c_pih_3120 = concept_from_mapping('PIH','3120');
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_drug_group_latest g on g.encounter_id = t.encounter_id
-  and g.value_coded =concept_from_mapping('PIH',3120)
+  and g.value_coded =@c_pih_3120
 inner join temp_obs_group_latest l on l.obs_group_id = g.obs_group_id
-  and  l.concept_id =concept_from_mapping('CIEL',1443)
+  and  l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set tms_1_quantity = o.value_numeric;
 
 -- INH 1
+set @c_pih_1535 = concept_from_mapping('PIH','1535');
+set @c_pih_656 = concept_from_mapping('PIH','656');
 update temp_HIV_dispensing t
 inner join temp_obs o on obs_id = 
 	(select obs_id from temp_obs2 o2
 	where o2.encounter_id = t.encounter_id 
-	and o2.concept_id  = concept_from_mapping('PIH','1535')
-	and o2.value_coded = concept_from_mapping('PIH','656')
+	and o2.concept_id  = @c_pih_1535
+	and o2.value_coded = @c_pih_656
 	order by o2.obs_datetime asc, o2.obs_id asc 
 	limit 1 offset 0)
 set t.inh_1_obs_group_id = o.obs_group_id ;
 	
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_1_obs_group_id
-	and l.concept_id =concept_from_mapping('CIEL',1282)
+	and l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_1_med_short_name = concept_name(o.value_coded,'en'),
     inh_1_med = drugName(o.value_drug);
 
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_1_obs_group_id
-	and l.concept_id =concept_from_mapping('CIEL',1443)
+	and l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_1_quantity = o.value_numeric ;
 
+set @c_pih_13786 = concept_from_mapping('PIH','13786');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_1_obs_group_id
-	and l.concept_id =concept_from_mapping('PIH','13786')
+	and l.concept_id =@c_pih_13786
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_1_sequence = concept_name(o.value_coded,@locale) ;
 
 -- INH 2
+set @c_pih_1535 = concept_from_mapping('PIH','1535');
+set @c_pih_656 = concept_from_mapping('PIH','656');
 update temp_HIV_dispensing t
 inner join temp_obs o on obs_id = 
 	(select obs_id from temp_obs2 o2
 	where o2.encounter_id = t.encounter_id 
-	and o2.concept_id  = concept_from_mapping('PIH','1535')
-	and o2.value_coded = concept_from_mapping('PIH','656')
+	and o2.concept_id  = @c_pih_1535
+	and o2.value_coded = @c_pih_656
 	order by o2.obs_datetime asc, o2.obs_id asc 
 	limit 1 offset 1)
 set t.inh_2_obs_group_id = o.obs_group_id ;
 	
+set @c_ciel_1282 = concept_from_mapping('CIEL','1282');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_2_obs_group_id
-	and l.concept_id =concept_from_mapping('CIEL',1282)
+	and l.concept_id =@c_ciel_1282
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_2_med_short_name = concept_name(o.value_coded,'en'),
     inh_2_med = drugName(o.value_drug);
 
+set @c_ciel_1443 = concept_from_mapping('CIEL','1443');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_2_obs_group_id
-	and l.concept_id =concept_from_mapping('CIEL',1443)
+	and l.concept_id =@c_ciel_1443
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_2_quantity = o.value_numeric ;
 
+set @c_pih_13786 = concept_from_mapping('PIH','13786');
 update temp_HIV_dispensing t
 inner join temp_obs_group_latest l on l.obs_group_id = t.inh_2_obs_group_id
-	and l.concept_id =concept_from_mapping('PIH','13786')
+	and l.concept_id =@c_pih_13786
 inner join temp_obs o on o.obs_id = l.obs_id
 set inh_2_sequence = concept_name(o.value_coded,@locale) ;
 

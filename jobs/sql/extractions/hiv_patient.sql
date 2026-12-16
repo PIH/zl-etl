@@ -146,16 +146,20 @@ UPDATE temp_patient t SET program_location_id = PROGRAMLOCATIONID(t.patient_prog
 UPDATE temp_patient t SET latest_enrollment_location = currentProgramLocation(t.patient_id, @hiv_program_id);
 
 ## birth address (the latest entered obs of each)
-UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'City Village')
+set @c_pih_city_village = concept_from_mapping('PIH','City Village');
+UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_city_village
 GROUP BY person_id) l ON l.person_id = t.patient_id JOIN obs o ON o.obs_id = l.obs_id
 SET birthplace_commune = o.value_text;
-UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Address3')
+set @c_pih_address3 = concept_from_mapping('PIH','Address3');
+UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_address3
 GROUP BY person_id) l ON l.person_id = t.patient_id JOIN obs o ON o.obs_id = l.obs_id
 SET birthplace_sc = o.value_text;
-UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Address1')
+set @c_pih_address1 = concept_from_mapping('PIH','Address1');
+UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_address1
 GROUP BY person_id) l ON l.person_id = t.patient_id JOIN obs o ON o.obs_id = l.obs_id
 SET birthplace_locality = o.value_text;	
-UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'State Province')
+set @c_pih_state_province = concept_from_mapping('PIH','State Province');
+UPDATE temp_patient t JOIN (SELECT person_id, MAX(obs_id) obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_state_province
 GROUP BY person_id) l ON l.person_id = t.patient_id JOIN obs o ON o.obs_id = l.obs_id
 SET birthplace_province = o.value_text;
 
@@ -274,7 +278,8 @@ CREATE INDEX temp_stage_key_popn_msm_concept_id ON temp_stage_key_popn_msm (conc
 INSERT INTO temp_stage_key_popn_msm(patient_id, encounter_date, concept_id)
 SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "160578") GROUP BY patient_id;
 
-UPDATE temp_stage_key_popn_msm msm INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "160578")
+set @c_ciel_160578 = concept_from_mapping('CIEL','160578');
+UPDATE temp_stage_key_popn_msm msm INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_160578
 GROUP BY patient_id, encounter_date) tkpe ON msm.patient_id = tkpe.patient_id AND msm.encounter_date = tkpe.encounter_date
 INNER JOIN temp_key_popn_obs ko ON ko.encounter_id = tkpe.encounter_id AND ko.concept_id = @key_popn_msm
 INNER JOIN obs o ON o.obs_id = ko.obs_id
@@ -296,7 +301,8 @@ CREATE INDEX temp_stage_key_popn_sw_concept_id ON temp_stage_key_popn_sw (concep
 INSERT INTO temp_stage_key_popn_sw(patient_id, encounter_date, concept_id)
 SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","160579") GROUP BY patient_id;
 
-UPDATE temp_stage_key_popn_sw sw INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","160579")
+set @c_ciel_160579 = concept_from_mapping('CIEL','160579');
+UPDATE temp_stage_key_popn_sw sw INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_160579
 GROUP BY patient_id, encounter_date) tkpe ON sw.patient_id = tkpe.patient_id AND sw.encounter_date = tkpe.encounter_date
 INNER JOIN temp_key_popn_obs ko ON ko.encounter_id = tkpe.encounter_id AND ko.concept_id = @key_popn_sw
 INNER JOIN obs o ON o.obs_id = ko.obs_id
@@ -318,7 +324,8 @@ CREATE INDEX temp_stage_key_popn_pris_concept_id ON temp_stage_key_popn_pris (co
 INSERT INTO temp_stage_key_popn_pris(patient_id, encounter_date, concept_id)
 SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","156761") GROUP BY patient_id;
 
-UPDATE temp_stage_key_popn_pris pris INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL","156761")
+set @c_ciel_156761 = concept_from_mapping('CIEL','156761');
+UPDATE temp_stage_key_popn_pris pris INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_156761
 GROUP BY patient_id, encounter_date) tkpe ON pris.patient_id = tkpe.patient_id AND pris.encounter_date = tkpe.encounter_date
 INNER JOIN temp_key_popn_obs ko ON ko.encounter_id = tkpe.encounter_id AND ko.concept_id = @key_popn_pris
 INNER JOIN obs o ON o.obs_id = ko.obs_id
@@ -340,7 +347,8 @@ CREATE INDEX temp_stage_key_popn_trans_concept_id ON temp_stage_key_popn_trans (
 INSERT INTO temp_stage_key_popn_trans(patient_id, encounter_date, concept_id)
 SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("PIH","11561") GROUP BY patient_id;
 
-UPDATE temp_stage_key_popn_trans trans INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("PIH","11561")
+set @c_pih_11561 = concept_from_mapping('PIH','11561');
+UPDATE temp_stage_key_popn_trans trans INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_pih_11561
 GROUP BY patient_id, encounter_date) tkpe ON trans.patient_id = tkpe.patient_id AND trans.encounter_date = tkpe.encounter_date
 INNER JOIN temp_key_popn_obs ko ON ko.encounter_id = tkpe.encounter_id AND ko.concept_id = @key_popn_trans
 INNER JOIN obs o ON o.obs_id = ko.obs_id
@@ -362,7 +370,8 @@ CREATE INDEX temp_stage_key_popn_iv_concept_id ON temp_stage_key_popn_iv (concep
 INSERT INTO temp_stage_key_popn_iv(patient_id, encounter_date, concept_id)
 SELECT patient_id, MAX(encounter_date), concept_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "105") GROUP BY patient_id;
 
-UPDATE temp_stage_key_popn_iv iv INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = CONCEPT_FROM_MAPPING("CIEL", "105")
+set @c_ciel_105 = concept_from_mapping('CIEL','105');
+UPDATE temp_stage_key_popn_iv iv INNER JOIN (SELECT patient_id, encounter_date, MAX(encounter_id) encounter_id FROM temp_key_popn_encounter WHERE concept_id = @c_ciel_105
 GROUP BY patient_id, encounter_date) tkpe ON iv.patient_id = tkpe.patient_id AND iv.encounter_date = tkpe.encounter_date
 INNER JOIN temp_key_popn_obs ko ON ko.encounter_id = tkpe.encounter_id AND ko.concept_id = @key_popn_iv
 INNER JOIN obs o ON o.obs_id = ko.obs_id
@@ -436,20 +445,23 @@ GROUP BY person_id;
 UPDATE temp_ovc_parent tp JOIN obs o ON obs_id = contact_construct_obs_id
 SET tp.encounter_id = o.encounter_id;
 
+set @c_pih_first_name = concept_from_mapping('PIH','FIRST NAME');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = CONCEPT_FROM_MAPPING('PIH', 'FIRST NAME')
+WHERE concept_id = @c_pih_first_name
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_firstname = value_text;
 
+set @c_pih_last_name = concept_from_mapping('PIH','LAST NAME');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = CONCEPT_FROM_MAPPING('PIH', 'LAST NAME')
+WHERE concept_id = @c_pih_last_name
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_lastname = value_text;
 
+set @c_pih_relationship_of_relative_to_patient = concept_from_mapping('PIH','RELATIONSHIP OF RELATIVE TO PATIENT');
 UPDATE temp_ovc_parent ovc JOIN (SELECT encounter_id, obs_group_id, MAX(obs_id) obs_id FROM obs
-WHERE concept_id = CONCEPT_FROM_MAPPING('PIH', 'RELATIONSHIP OF RELATIVE TO PATIENT')
+WHERE concept_id = @c_pih_relationship_of_relative_to_patient
 GROUP BY encounter_id, obs_group_id) l ON l.encounter_id = ovc.encounter_id AND l.obs_group_id = ovc.contact_construct_obs_id -- latest entered (P10)
 JOIN obs o ON o.obs_id = l.obs_id
 SET parent_relationship = CONCEPT_NAME(value_coded, 'en');
@@ -543,47 +555,55 @@ create temporary table temp_hiv_intake_obs_latest
 select encounter_id, concept_id, max(obs_id) obs_id from temp_hiv_intake_obs group by encounter_id, concept_id;
 CREATE INDEX temp_hiv_intake_obs_latest_ec ON temp_hiv_intake_obs_latest (encounter_id, concept_id);
 
+set @c_pih_history_of_tobacco_use = concept_from_mapping('PIH','HISTORY OF TOBACCO USE');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('PIH', 'HISTORY OF TOBACCO USE')
+	and l.concept_id = @c_pih_history_of_tobacco_use
 inner join obs o on o.obs_id = l.obs_id
 set socio_smoker = concept_name(o.value_coded, 'en');
 
+set @c_ciel_159931 = concept_from_mapping('CIEL','159931');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('CIEL', '159931')
+	and l.concept_id = @c_ciel_159931
 inner join obs o on o.obs_id = l.obs_id
 set socio_smoker_years = o.value_numeric;
 
+set @c_pih_11949 = concept_from_mapping('PIH','11949');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('PIH', '11949')
+	and l.concept_id = @c_pih_11949
 inner join obs o on o.obs_id = l.obs_id
 set socio_smoker_cigarette_per_day = o.value_numeric;
 
+set @c_pih_history_of_alcohol_use = concept_from_mapping('PIH','HISTORY OF ALCOHOL USE');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('PIH', 'HISTORY OF ALCOHOL USE')
+	and l.concept_id = @c_pih_history_of_alcohol_use
 inner join obs o on o.obs_id = l.obs_id
 set socio_alcohol = concept_name(o.value_coded, 'en');
 
+set @c_pih_3342 = concept_from_mapping('PIH','3342');
+set @c_pih_other = concept_from_mapping('PIH','OTHER');
 update temp_socio_hiv_intake t
 inner join (select encounter_id, max(obs_id) obs_id from temp_hiv_intake_obs
-	where concept_id = concept_from_mapping( 'PIH', '3342')
-	and value_coded = concept_from_mapping('PIH', 'OTHER')
+	where concept_id = @c_pih_3342
+	and value_coded = @c_pih_other
 	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
 inner join obs o on o.obs_id = l.obs_id
 set socio_alcohol_type = o.comments;
 
+set @c_pih_alcoholic_drinks_per_day = concept_from_mapping('PIH','ALCOHOLIC DRINKS PER DAY');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('PIH', 'ALCOHOLIC DRINKS PER DAY')
+	and l.concept_id = @c_pih_alcoholic_drinks_per_day
 inner join obs o on o.obs_id = l.obs_id
 set socio_alcohol_drinks_per_day = o.value_numeric;
 
+set @c_pih_number_of_days_per_week_alcohol_is_used = concept_from_mapping('PIH','NUMBER OF DAYS PER WEEK ALCOHOL IS USED');
 update temp_socio_hiv_intake t
 inner join temp_hiv_intake_obs_latest l on l.encounter_id = t.encounter_id
-	and l.concept_id = concept_from_mapping('PIH', 'NUMBER OF DAYS PER WEEK ALCOHOL IS USED')
+	and l.concept_id = @c_pih_number_of_days_per_week_alcohol_is_used
 inner join obs o on o.obs_id = l.obs_id
 set socio_alcohol_days_per_week = o.value_numeric;
 
@@ -943,9 +963,10 @@ order by o.obs_id
 ;
 
 -- update partner contact constructs for HIV result
+set @c_pih_2169 = concept_from_mapping('PIH','2169');
 update temp_partner_status t
 inner join (select obs_group_id, max(obs_id) obs_id from obs
-	where concept_id = concept_from_mapping('PIH','2169')
+	where concept_id = @c_pih_2169
 	and voided = 0
 	and obs_group_id is not null
 	group by obs_group_id) l on l.obs_group_id = t.contact_construct_obs_group_id -- latest entered (P10)

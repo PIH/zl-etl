@@ -108,13 +108,15 @@ group by obs_group_id, concept_id;
 update temp_diagnoses t set t.diagnosis_entered = concept_name(diagnosis_concept,'en');
 update temp_diagnoses t set t.diagnosis_coded_fr = concept_name(diagnosis_concept,'fr');
 
+set @c_pih_7537 = concept_from_mapping('PIH','7537');
 update temp_diagnoses t
-inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = concept_from_mapping( 'PIH','7537')
+inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_7537
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.dx_order = concept_name(o.value_coded, @locale);
 
+set @c_pih_1379 = concept_from_mapping('PIH','1379');
 update temp_diagnoses t
-inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = concept_from_mapping( 'PIH','1379')
+inner join temp_obs_group_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_1379
 inner join temp_obs o on o.obs_id = l.obs_id
 set t.certainty = concept_name(o.value_coded, @locale);
 
