@@ -358,7 +358,7 @@ drop temporary table if exists temp_hiv_inh_date;
 create temporary table temp_hiv_inh_date
 select i.obs_group_id, max(o.obs_id) as obs_id
 from temp_hiv_inh i
-inner join obs o on i.encounter_id = o.encounter_id and o.obs_group_id = i.obs_group_id
+inner join obs o on i.encounter_id = o.encounter_id and o.obs_group_id = i.obs_group_id and o.voided = 0
 and concept_id in (
 	@drugStartDate,
 	@treatmentStartDate)
@@ -382,7 +382,7 @@ drop temporary table if exists temp_hiv_inh_date;
 create temporary table temp_hiv_inh_date
 select i.obs_group_id, max(o.obs_id) as obs_id
 from temp_hiv_inh i
-join obs o on i.encounter_id = o.encounter_id and o.obs_group_id = i.obs_group_id and concept_id in (
+join obs o on i.encounter_id = o.encounter_id and o.obs_group_id = i.obs_group_id and o.voided = 0 and concept_id in (
 @drugStopDate,
 @treatmentStopDate)
 group by i.obs_group_id;
