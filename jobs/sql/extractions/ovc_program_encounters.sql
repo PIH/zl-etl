@@ -43,11 +43,13 @@ CREATE TEMPORARY TABLE temp_ovc_patient_program
     index_desc_enrollment           INT
 );
 
+SET @ovc_program = (SELECT program_id FROM program WHERE uuid='e1b2f0b5-6d56-4500-8523-0ba71e75d897');
+
 INSERT INTO temp_ovc_patient_program (patient_id, patient_program_id, location_id, date_enrolled, date_completed, outcome_concept_id, program_outcome, program_date_created)
 SELECT patient_id, patient_program_id, location_id, date_enrolled, date_completed, outcome_concept_id, CONCEPT_NAME(outcome_concept_id, 'en'), date_created
     FROM patient_program
     WHERE voided=0
-    AND program_id = (SELECT program_id FROM program WHERE uuid='e1b2f0b5-6d56-4500-8523-0ba71e75d897');
+    AND program_id = @ovc_program;
 CREATE INDEX temp_ovc_patient_program_ppi ON temp_ovc_patient_program(patient_program_id);
 CREATE INDEX temp_ovc_patient_program_pi ON temp_ovc_patient_program(patient_id);
 

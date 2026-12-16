@@ -14,11 +14,13 @@ CREATE TEMPORARY TABLE temp_hiv_patient_program
   index_desc int
 );
 
+set @hiv_program = (select program_id from program where uuid='b1cb1fc1-5190-4f7a-af08-48870975dafc');
+
 INSERT into temp_hiv_patient_program (hiv_program_id, patient_id, date_enrolled, date_completed, location_id,outcome_concept_id)
 select patient_program_id, patient_id, date_enrolled, date_completed,location_id,outcome_concept_id
     from patient_program
     where voided=0
-    and program_id = (select program_id from program where uuid='b1cb1fc1-5190-4f7a-af08-48870975dafc');
+    and program_id = @hiv_program;
 
 ## Delete test patients
 DELETE FROM temp_hiv_patient_program WHERE
