@@ -125,19 +125,37 @@ INNER JOIN (SELECT DISTINCT patient_id FROM temp_status) p ON p.patient_id = e.p
 WHERE e.voided = 0
   AND e.encounter_type = @hivDispensingEncType;
 
+-- the patients' ZL EMR IDs, read once
+DROP TEMPORARY TABLE IF EXISTS temp_status_ids;
+CREATE TEMPORARY TABLE temp_status_ids
+(patient_id            INT(11),
+ preferred             TINYINT,
+ date_created          DATETIME,
+ patient_identifier_id INT(11),
+ identifier            VARCHAR(50),
+ INDEX temp_status_ids_pi (patient_id, preferred, date_created, patient_identifier_id));
+INSERT INTO temp_status_ids (patient_id, preferred, date_created, patient_identifier_id, identifier)
+SELECT i.patient_id, i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+FROM patient_identifier i
+INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
+INNER JOIN (SELECT DISTINCT patient_id FROM temp_status) p ON p.patient_id = i.patient_id
+WHERE (it.name = 'ZL EMR ID' OR it.uuid = 'ZL EMR ID')
+  AND i.voided = 0;
+
 -- latestEnc() inlined: latest non-voided encounter of that type, by encounter_datetime
--- zlemr() inlined: patient_identifier(patient_id, 'ZL EMR ID')
-INSERT INTO temp_status_patients (patient_id, emr_id, latest_dispense_enc_id)
+INSERT INTO temp_status_patients (patient_id, latest_dispense_enc_id)
 SELECT p.patient_id,
-       (SELECT i.identifier FROM patient_identifier i
-         INNER JOIN patient_identifier_type it ON it.patient_identifier_type_id = i.identifier_type
-         WHERE (it.name = 'ZL EMR ID' OR it.uuid = 'ZL EMR ID')
-           AND i.voided = 0 AND i.patient_id = p.patient_id
-         ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1),
        (SELECT d.encounter_id FROM temp_status_disp_enc d
          WHERE d.patient_id = p.patient_id
          ORDER BY d.encounter_datetime DESC, d.encounter_id DESC LIMIT 1)
 FROM (SELECT DISTINCT patient_id FROM temp_status) p;
+
+-- zlemr() inlined: patient_identifier(patient_id, 'ZL EMR ID'), picked from the copy above
+UPDATE temp_status_patients p
+SET p.emr_id =
+      (SELECT i.identifier FROM temp_status_ids i
+        WHERE i.patient_id = p.patient_id
+        ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 -- next dispensing date from that encounter (first matching obs, as the original join did), one grouped pass
 DROP TEMPORARY TABLE IF EXISTS temp_status_next_dispense;
@@ -169,8 +187,9 @@ CREATE TEMPORARY TABLE temp_status_locations
 (location_id   INT(11) PRIMARY KEY,
  location_name TEXT);
 INSERT INTO temp_status_locations
-SELECT l.location_id, LOCATION_NAME(l.location_id)
-FROM (SELECT DISTINCT location_id FROM temp_status WHERE location_id IS NOT NULL) l;
+SELECT l.location_id, loc.name
+FROM (SELECT DISTINCT location_id FROM temp_status WHERE location_id IS NOT NULL) l
+INNER JOIN location loc ON loc.location_id = l.location_id;
 
 DROP TEMPORARY TABLE IF EXISTS temp_status_concepts;
 CREATE TEMPORARY TABLE temp_status_concepts
