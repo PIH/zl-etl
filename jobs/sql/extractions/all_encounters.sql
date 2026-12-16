@@ -14,9 +14,19 @@ create temporary table user_names
     user_id   int(11) primary key,
     user_name varchar(511)
 );
-insert into user_names(user_id, user_name)
-select user_id, person_name_of_user(user_id)
+insert into user_names(user_id)
+select user_id
 from users;
+-- user names as person_name_of_user(): the user's non-voided names, preferred then latest created then highest id
+drop temporary table if exists temp_enc_user_names;
+create temporary table temp_enc_user_names
+(person_name_id int primary key, user_id int, preferred tinyint(1), date_created datetime, given_name varchar(50), family_name varchar(50),
+ index temp_enc_user_names_pick (user_id, preferred, date_created, person_name_id))
+select pn.person_name_id, u.user_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0;
+update user_names t set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_enc_user_names n where n.user_id = t.user_id order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 -- next appointment + disposition, one row per encounter (~1.3M rows)
 -- (goes straight from obs; the intermediate temp_obs table isn't needed)
@@ -36,20 +46,31 @@ where concept_id in (@next_appt_date_concept_id, @disposition_concept_id)
   and voided = 0
 group by encounter_id;
 
--- EMR ids, one row per patient (~59k rows) -- the function runs once per patient
+-- EMR ids, one row per patient (~59k rows)
 drop temporary table if exists temp_emrids;
 create temporary table temp_emrids
 (
     patient_id int(11) primary key,
     emr_id     varchar(50)
 );
-insert into temp_emrids(patient_id, emr_id)
-select p.patient_id, patient_identifier(p.patient_id, 'ZL EMR ID')
-from (select distinct patient_id from encounter where voided = 0) p;
+insert into temp_emrids(patient_id)
+select distinct patient_id from encounter where voided = 0;
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_enc_emr_ids;
+create temporary table temp_enc_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_enc_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_emrids);
+update temp_emrids t set t.emr_id = (select i.identifier from temp_enc_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 -- other modifiers: users (other than the encounter creator) who created obs
 -- on the encounter, and the dates they did it
--- (a) usernames looked up once per user (~1k calls) instead of once per obs row
+-- (a) usernames, as username(): username, else system_id
 drop temporary table if exists temp_user_logins;
 create temporary table temp_user_logins	
 (
@@ -57,7 +78,7 @@ create temporary table temp_user_logins
     username varchar(255)
 );
 insert into temp_user_logins(user_id, username)
-select user_id, username(user_id)
+select user_id, ifnull(username, system_id)
 from users;
 
 -- (b) collapse obs down to distinct (encounter, creator, date) first
