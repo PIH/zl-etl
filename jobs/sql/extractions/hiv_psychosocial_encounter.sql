@@ -195,8 +195,12 @@ SET inadherence_to_treatment_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHE
 UPDATE temp_hiv_encs t
 SET other_follow_up = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_5622), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET other_follow_up_text=obs_comments_from_temp_using_concept_id(encounter_id, @c_pih_20105, @c_pih_5622);
+-- obs_comments_from_temp_using_concept_id() inlined
+UPDATE temp_hiv_encs t
+SET other_follow_up_text =
+      (SELECT o.comments FROM temp_obs o
+        WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20105 AND o.value_coded = @c_pih_5622
+        ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 
 -- Monitoring ----- 
@@ -222,14 +226,24 @@ SET school_support_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.enco
 UPDATE temp_hiv_encs t
 SET other_monitoring = IF(EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20103 AND o.value_coded = @c_pih_2923), 1, NULL);
 
-UPDATE temp_hiv_encs
-SET other_monitoring_text=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_2923);
+-- obs_value_text_from_temp_using_concept_id() inlined
+UPDATE temp_hiv_encs t
+SET other_monitoring_text =
+      (SELECT o.value_text FROM temp_obs o
+        WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_2923
+        ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
-UPDATE temp_hiv_encs
-SET reasons_evaluation=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_20089);
+UPDATE temp_hiv_encs t
+SET reasons_evaluation =
+      (SELECT o.value_text FROM temp_obs o
+        WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20089
+        ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
-UPDATE temp_hiv_encs
-SET consequences_inadherence=obs_value_text_from_temp_using_concept_id(encounter_id, @c_pih_20101);
+UPDATE temp_hiv_encs t
+SET consequences_inadherence =
+      (SELECT o.value_text FROM temp_obs o
+        WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_pih_20101
+        ORDER BY o.date_created DESC, o.obs_id DESC LIMIT 1);
 
 -- the latest entered obs of the question, yes = 1, no = 0 (value_coded_as_boolean(obs_id_from_temp(...)) inlined)
 UPDATE temp_hiv_encs t
