@@ -129,30 +129,103 @@ create temporary table temp_mo_enc
 (encounter_id int(11) primary key,
  visit_id     int(11),
  location_id  int(11),
+ creator      int(11),
  user_entered varchar(255),
  prescriber   varchar(255));
-insert into temp_mo_enc
+insert into temp_mo_enc (encounter_id, visit_id, location_id, creator)
 select x.encounter_id,
        case when e.voided = 0 then e.visit_id end,
        case when e.voided = 0 then e.location_id end,
-       encounter_creator_name(x.encounter_id),
-       provider(x.encounter_id)
+       e.creator
 from (select encounter_id from temp_obs_base
       union
       select encounter_id from temp_order_base where encounter_id is not null) x
 left join encounter e on e.encounter_id = x.encounter_id;
+create index temp_mo_enc_ci on temp_mo_enc(creator);
+
+-- user entered (as encounter_creator_name()), once per user
+drop temporary table if exists temp_mo_users;
+create temporary table temp_mo_users
+(creator      int(11) primary key,
+ user_entered varchar(255));
+insert into temp_mo_users (creator)
+select distinct creator from temp_mo_enc where creator is not null;
+update temp_mo_users set user_entered = person_name_of_user(creator);
+
+update temp_mo_enc en
+inner join temp_mo_users u on u.creator = en.creator
+set en.user_entered = u.user_entered;
+
+-- provider (as provider()): the encounter's first non-voided encounter_provider (lowest id) whose provider
+-- has a non-voided name, named by that person's lowest non-voided person_name_id
+drop temporary table if exists temp_mo_provider;
+create temporary table temp_mo_provider (encounter_id int primary key, encounter_provider_id int, person_id int, provider_name varchar(255));
+insert into temp_mo_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and ep.encounter_id in (select encounter_id from temp_mo_enc)
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_mo_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+create index temp_mo_provider_pi on temp_mo_provider(person_id);
+
+drop temporary table if exists temp_mo_provider_name;
+create temporary table temp_mo_provider_name (person_id int primary key, person_name_id int)
+select pn.person_id, min(pn.person_name_id) as person_name_id
+from person_name pn
+where pn.voided = 0
+and pn.person_id in (select person_id from temp_mo_provider)
+group by pn.person_id;
+
+update temp_mo_provider p
+inner join temp_mo_provider_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
+update temp_mo_enc en
+inner join temp_mo_provider p on p.encounter_id = en.encounter_id
+set en.prescriber = p.provider_name;
 
 -- order-only encounter info (encounter type name + medication comments)
+set @med_comments = concept_from_mapping('PIH', 'Medication comments (text)');
 drop temporary table if exists temp_mo_order_enc;
 create temporary table temp_mo_order_enc
 (encounter_id   int(11) primary key,
  encounter_type varchar(255),
  order_comments text);
-insert into temp_mo_order_enc
+insert into temp_mo_order_enc (encounter_id, encounter_type)
 select x.encounter_id,
-       encounter_type_name(x.encounter_id),
-       obs_value_text(x.encounter_id, 'PIH', 'Medication comments (text)')
-from (select distinct encounter_id from temp_order_base where encounter_id is not null) x;
+       et.name    -- as encounter_type_name(): non-voided encounter, non-retired type
+from (select distinct encounter_id from temp_order_base where encounter_id is not null) x
+left join encounter e on e.encounter_id = x.encounter_id and e.voided = 0
+left join encounter_type et on et.encounter_type_id = e.encounter_type and et.retired = 0;
+
+-- medication comments: the latest (date_created, obs_id) comment obs of each order encounter, as obs_value_text()
+drop temporary table if exists temp_mo_comment_obs;
+create temporary table temp_mo_comment_obs
+(obs_id       int(11) primary key,
+ encounter_id int(11),
+ date_created datetime,
+ value_text   text,
+ index (encounter_id, date_created, obs_id))
+select o.obs_id, o.encounter_id, o.date_created, o.value_text
+from obs o
+where o.voided = 0
+  and o.concept_id = @med_comments
+  and o.encounter_id in (select encounter_id from temp_mo_order_enc);
+
+update temp_mo_order_enc oe
+set oe.order_comments =
+    (select c.value_text from temp_mo_comment_obs c
+     where c.encounter_id = oe.encounter_id
+     order by c.date_created desc, c.obs_id desc
+     limit 1);
 
 -- encounter type names for obs-based rows (same function as before)
 drop temporary table if exists temp_mo_enc_types;
