@@ -131,7 +131,9 @@ update temp_hiv_pmtct_visit t
 inner join locations ls on ls.location_id = t.encounter_location_id
 set t.visit_location = ls.location_name,
     t.site = ls.site;
-update temp_hiv_pmtct_visit t set user_entered = username(creator);   
+update temp_hiv_pmtct_visit t
+inner join users u on u.user_id = t.creator
+set t.user_entered = ifnull(u.username, u.system_id);
 
 
 drop temporary table if exists temp_obs;
@@ -143,6 +145,7 @@ where o.voided = 0;
 
 create index temp_obs_ci1 on temp_obs(concept_id, encounter_id);
 create index temp_obs_ci2 on temp_obs(concept_id,obs_group_id);
+create index temp_obs_oi on temp_obs(obs_id);
 
 -- the latest entered obs (highest obs_id) of each concept per encounter and per obs group, so each update below
 -- matches one row (P10)
@@ -207,18 +210,19 @@ set	internal_external_in = concept_name(o.value_coded, @locale);
 
 set @tranReferLoc = concept_from_mapping('PIH','8621');
 set @zlSite = concept_from_mapping('PIH','8855');
+set @zlSite_name = concept_name(@zlSite, @locale);
 UPDATE temp_hiv_pmtct_visit t
 inner join temp_obs_group_latest l on l.obs_group_id = t.rt_in_obs_group_id and l.concept_id = @tranReferLoc
 inner join obs o on o.obs_id = l.obs_id
 set referral_transfer_location_in = location_name(o.value_text)
-where internal_external_in = concept_name(@zlSite,@locale);
+where internal_external_in = @zlSite_name;
 
 set @exLocName = concept_from_mapping('PIH','11483');
 UPDATE temp_hiv_pmtct_visit t
 inner join temp_obs_group_latest l on l.obs_group_id = t.rt_in_obs_group_id and l.concept_id = @exLocName
 inner join obs o on o.obs_id = l.obs_id
 set referral_transfer_location_in = o.value_text
-where internal_external_in <> concept_name(@zlSite,@locale);
+where internal_external_in <> @zlSite_name;
 
 set @refWomensHealth = concept_from_mapping('PIH','13679');
 update temp_hiv_pmtct_visit t
@@ -265,7 +269,7 @@ inner join temp_obs_group_latest l on l.obs_group_id = t.rt_out_obs_group_id and
 inner join obs o on o.obs_id = l.obs_id
 set referral_transfer_location_out = location_name(o.value_text)
 where
-	internal_external_out = concept_name(@zlSite,@locale);
+	internal_external_out = @zlSite_name;
 
 set @exLocName = concept_from_mapping('PIH','11483');
 UPDATE temp_hiv_pmtct_visit t
@@ -273,7 +277,7 @@ inner join temp_obs_group_latest l on l.obs_group_id = t.rt_out_obs_group_id and
 inner join obs o on o.obs_id = l.obs_id
 set	referral_transfer_location_out = o.value_text
 where
-	internal_external_out <> concept_name(@zlSite,@locale);
+	internal_external_out <> @zlSite_name;
 
 
 update temp_hiv_pmtct_visit t
@@ -343,40 +347,49 @@ and o.obs_group_id in
 	@currProphConstruct)
 ))
 and encounter_id in (select encounter_id from temp_hiv_pmtct_visit);
+create index temp_hiv_inh_ogi on temp_hiv_inh(obs_group_id);
 
+drop temporary table if exists temp_hiv_inh_groups;
+create temporary table temp_hiv_inh_groups (obs_group_id int primary key)
+select distinct obs_group_id from temp_hiv_inh;
+
+-- the latest entered INH line obs (highest obs_id) of each group, read once (P6)
 set @inhLine = concept_from_mapping('PIH', '13786');
-update temp_hiv_inh i 
-set inh_line = 
-	(select concept_name(value_coded, @locale) from obs o 
-	where o.obs_group_id = i.obs_group_id 
-	and voided = 0
-	and concept_id = @inhLine);
+drop temporary table if exists temp_hiv_inh_line;
+create temporary table temp_hiv_inh_line (obs_group_id int, obs_id int, index (obs_group_id))
+select o.obs_group_id, max(o.obs_id) obs_id from obs o
+inner join temp_hiv_inh_groups g on g.obs_group_id = o.obs_group_id
+where o.voided = 0 and o.concept_id = @inhLine
+group by o.obs_group_id;
+
+update temp_hiv_inh i
+inner join temp_hiv_inh_line l on l.obs_group_id = i.obs_group_id
+inner join obs o on o.obs_id = l.obs_id
+set i.inh_line = concept_name(o.value_coded, @locale);
 
 set @drugStartDate = concept_from_mapping('PIH', 'HISTORICAL DRUG START DATE');
 set @treatmentStartDate = concept_from_mapping('PIH', '11131');
 
 -- the latest entered start date in the group (P10)
 update temp_hiv_inh i 
-inner join (select encounter_id, obs_group_id, max(obs_id) obs_id from obs
-where voided = 0 and concept_id in (
+inner join (select o.encounter_id, o.obs_group_id, max(o.obs_id) obs_id from obs o
+inner join temp_hiv_inh_groups g on g.obs_group_id = o.obs_group_id
+where o.voided = 0 and o.concept_id in (
 	@drugStartDate,
 	@treatmentStartDate)
-group by encounter_id, obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
+group by o.encounter_id, o.obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
 inner join obs o on o.obs_id = l.obs_id
 set i.inh_start_date = date(value_datetime);
-
-set @inhLine = concept_from_mapping('PIH', '13786');
-update temp_hiv_inh i 
-set inh_line = (select concept_name(value_coded, @locale) from obs o where o.obs_group_id = i.obs_group_id and voided = 0 
-and concept_id = @inhLine);
 
 set @drugStopDate = concept_from_mapping('PIH', 'HISTORICAL DRUG STOP DATE');
 set @treatmentStopDate = concept_from_mapping('PIH', '12748');
 -- the latest entered stop date in the group (P10)
-update temp_hiv_inh i join (select encounter_id, obs_group_id, max(obs_id) obs_id from obs where voided = 0 and concept_id in (
+update temp_hiv_inh i join (select o.encounter_id, o.obs_group_id, max(o.obs_id) obs_id from obs o
+inner join temp_hiv_inh_groups g on g.obs_group_id = o.obs_group_id
+where o.voided = 0 and o.concept_id in (
 @drugStopDate,
 @treatmentStopDate)
-group by encounter_id, obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
+group by o.encounter_id, o.obs_group_id) l on l.encounter_id = i.encounter_id and l.obs_group_id = i.obs_group_id
 join obs o on o.obs_id = l.obs_id
 set i.inh_end_date = date(value_datetime);
 
@@ -466,32 +479,39 @@ set @anal_sex = concept_from_mapping('PIH','11051');
 set @with_sex_worker = concept_from_mapping('PIH','11045');
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @history_of_syphilis
-set t.history_of_syphilis = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @history_of_syphilis
+inner join obs o on o.obs_id = l.obs_id
+set t.history_of_syphilis = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @history_of_other_sti
-set t.history_of_other_sti = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @history_of_other_sti
+inner join obs o on o.obs_id = l.obs_id
+set t.history_of_other_sti = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @victim_of_gbv
-set t.victim_of_gbv = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @victim_of_gbv
+inner join obs o on o.obs_id = l.obs_id
+set t.victim_of_gbv = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @multiple_partners
-set t.multiple_partners = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @multiple_partners
+inner join obs o on o.obs_id = l.obs_id
+set t.multiple_partners = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @without_condom
-set t.without_condom = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @without_condom
+inner join obs o on o.obs_id = l.obs_id
+set t.without_condom = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @anal_sex
-set t.anal_sex = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @anal_sex
+inner join obs o on o.obs_id = l.obs_id
+set t.anal_sex = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 update temp_hiv_pmtct_visit t
-inner join temp_obs_latest o on o.encounter_id = t.encounter_id and o.concept_id = @with_sex_worker
-set t.with_sex_worker = value_coded_as_boolean(o.obs_id);
+inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id = @with_sex_worker
+inner join obs o on o.obs_id = l.obs_id
+set t.with_sex_worker = case o.value_coded when @yesID then 1 when @noID then 0 end;
 
 
 -- expected delivery date
@@ -638,8 +658,20 @@ inner join temp_obs_latest l on l.encounter_id = t.encounter_id and l.concept_id
 inner join obs o on o.obs_id = l.obs_id
 set delivery_datetime = o.value_datetime;
 
+-- the HIV enrollment open on the encounter date (latest enrolled), from one pass over patient_program (P6)
+drop temporary table if exists temp_hiv_pmtct_visit_pp;
+create temporary table temp_hiv_pmtct_visit_pp (encounter_id int, patient_program_id int, date_enrolled datetime,
+  index (encounter_id, date_enrolled, patient_program_id));
+insert into temp_hiv_pmtct_visit_pp (encounter_id, patient_program_id, date_enrolled)
+select t.encounter_id, pp.patient_program_id, pp.date_enrolled
+from temp_hiv_pmtct_visit t
+inner join patient_program pp on pp.patient_id = t.patient_id and pp.program_id = @hiv_program
+where date(pp.date_enrolled) <= date(t.visit_date)
+and (date(pp.date_completed) >= date(t.visit_date) or pp.date_completed is null);
+
 update temp_hiv_pmtct_visit t
-set hiv_program_id = patient_program_id_from_encounter(patient_id, @hiv_program, encounter_id);
+set hiv_program_id = (select p.patient_program_id from temp_hiv_pmtct_visit_pp p where p.encounter_id = t.encounter_id
+                      order by p.date_enrolled desc, p.patient_program_id desc limit 1);
 
 create index temp_hiv_pmtct_visit_vi on temp_hiv_pmtct_visit(visit_id);
 -- Overrides visit_location and site from the visit's location when a visit exists.
