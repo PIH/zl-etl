@@ -57,10 +57,13 @@ select encounter_id, concept_id, max(obs_id) as obs_id from temp_obs
 group by encounter_id, concept_id;
 
 UPDATE temp_od_encounters t JOIN encounter e ON t.last_encounter_id = e.encounter_id AND e.voided = 0
-    SET t.latest_enrollment_location  = LOCATION_NAME(e.location_id);
+    JOIN location l ON l.location_id = e.location_id
+    SET t.latest_enrollment_location  = l.name;
 
 UPDATE temp_od_encounters t
-SET t.encounter_type_name = ENCOUNTER_TYPE_NAME(last_encounter_id);
+JOIN encounter e ON e.encounter_id = t.last_encounter_id AND e.voided = 0
+JOIN encounter_type et ON et.encounter_type_id = e.encounter_type AND et.retired = 0
+SET t.encounter_type_name = et.name;
 
 set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
 set @c_pih_anc_visit = concept_from_mapping('PIH','ANC VISIT');
@@ -98,10 +101,17 @@ UPDATE temp_od_encounters t JOIN (
 ) e ON t.patient_id = e.patient_id AND first_encounter_date = e.encounter_datetime
     SET t.first_encounter_id = e.encounter_id;
 
-UPDATE temp_od_encounters t SET initial_enrollment_location = (SELECT LOCATION_NAME(location_id) FROM encounter e WHERE t.first_encounter_id = e.encounter_id AND e.voided = 0);
+CREATE INDEX tode_feid ON temp_od_encounters(first_encounter_id);
 
 UPDATE temp_od_encounters t
-SET t.initial_encounter_type_name = ENCOUNTER_TYPE_NAME(first_encounter_id);
+JOIN encounter e ON e.encounter_id = t.first_encounter_id AND e.voided = 0
+JOIN location l ON l.location_id = e.location_id
+SET t.initial_enrollment_location = l.name;
+
+UPDATE temp_od_encounters t
+JOIN encounter e ON e.encounter_id = t.first_encounter_id AND e.voided = 0
+JOIN encounter_type et ON et.encounter_type_id = e.encounter_type AND et.retired = 0
+SET t.initial_encounter_type_name = et.name;
 
 ## program
 DROP TEMPORARY TABLE IF EXISTS temp_mch_prg;
@@ -125,9 +135,10 @@ CREATE TEMPORARY TABLE temp_mch_prg
 
 # patient in the mch program who may not have obgyn filled
 INSERT INTO temp_mch_prg(patient_id, initial_enrollment_location)
-SELECT      DISTINCT(pp.patient_id), LOCATION_NAME(pp.location_id)
+SELECT      DISTINCT(pp.patient_id), l.name
 FROM        patient_program pp
 INNER JOIN  patient p on pp.patient_id = p.patient_id
+LEFT JOIN   location l on l.location_id = pp.location_id
 WHERE       pp.program_id = @mch_patient_program_id
 AND         pp.date_completed IS NULL
 AND         pp.patient_id NOT IN (SELECT patient_id FROM temp_od_encounters)
@@ -197,14 +208,28 @@ DELETE FROM temp_mch_patient WHERE
             AND a.value = 'true' AND t.name = 'Test Patient'
     );
 
-UPDATE temp_mch_patient tm JOIN current_name_address c ON person_id = patient_id
-    SET tm.family_name = c.family_name,
-        tm.given_name = c.given_name,
-        tm.nick_name = c.nick_name,
-        tm.gender = c.gender,
-        tm.birthdate = c.birthdate,
-        tm.birthdate_estimated = c.birthdate_estimated,
-        tm.age = TIMESTAMPDIFF(YEAR,c.birthdate, NOW());
+-- each patient's current name (as the current_name_address view picks it), picked once per patient (P4)
+DROP TEMPORARY TABLE IF EXISTS temp_mch_patient_name;
+CREATE TEMPORARY TABLE temp_mch_patient_name (patient_id INT(11) PRIMARY KEY, person_name_id INT(11));
+INSERT INTO temp_mch_patient_name (patient_id, person_name_id)
+SELECT t.patient_id,
+       (SELECT n2.person_name_id FROM person_name n2
+        WHERE n2.person_id = t.patient_id AND n2.voided = 0
+        ORDER BY n2.preferred DESC, n2.date_created DESC, n2.person_name_id DESC LIMIT 1)
+FROM (SELECT DISTINCT patient_id FROM temp_mch_patient) t;
+
+UPDATE temp_mch_patient tm JOIN person p ON p.person_id = tm.patient_id
+    SET tm.gender = p.gender,
+        tm.birthdate = p.birthdate,
+        tm.birthdate_estimated = p.birthdate_estimated,
+        tm.age = TIMESTAMPDIFF(YEAR,p.birthdate, NOW());
+
+UPDATE temp_mch_patient tm
+    JOIN temp_mch_patient_name tn ON tn.patient_id = tm.patient_id
+    JOIN person_name n ON n.person_name_id = tn.person_name_id
+    SET tm.family_name = n.family_name,
+        tm.given_name = n.given_name,
+        tm.nick_name = n.middle_name;
 
 # civil status
 drop temporary table if exists temp_reg_encounters;
