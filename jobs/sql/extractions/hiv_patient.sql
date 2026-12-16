@@ -1000,7 +1000,7 @@ create temporary table temp_biometrics_identifier (patient_id int, patient_ident
 insert into temp_biometrics_identifier (patient_id, patient_identifier_id)
 select t.patient_id, max(pid.patient_identifier_id)
 from temp_patient t
-inner join patient_identifier pid on pid.identifier = t.biometrics_code
+inner join patient_identifier pid on pid.identifier = t.biometrics_code and pid.patient_id = t.patient_id and pid.voided = 0
 group by t.patient_id;
 
 update temp_patient 
