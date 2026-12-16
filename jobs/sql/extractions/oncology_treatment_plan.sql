@@ -3,7 +3,7 @@ SELECT program_id  INTO @prog_id FROM program p WHERE uuid='5bdbf9f6-690c-11e8-a
 SET @partition = '${partitionNum}';
 
 
-DROP TABLE IF EXISTS oncology_treatment_plan;
+DROP TEMPORARY TABLE IF EXISTS oncology_treatment_plan;
 CREATE TEMPORARY TABLE oncology_treatment_plan (
 patient_id int,
 emr_id varchar(50),
@@ -74,12 +74,13 @@ AND l.concept_id = @plan_details
 INNER JOIN obs o ON o.obs_id = l.obs_id
 SET plan_details= o.value_text;
 
-DROP TABLE IF EXISTS p_date_enrolled;
+DROP TEMPORARY TABLE IF EXISTS p_date_enrolled;
 CREATE TEMPORARY TABLE p_date_enrolled
 SELECT max(date_enrolled) date_enrolled, patient_id
 FROM patient_program pp 
 WHERE program_id = @prog_id
 AND date_completed IS NULL 
+AND voided = 0
 GROUP BY patient_id;
 
 UPDATE oncology_treatment_plan oi INNER JOIN p_date_enrolled pd 
