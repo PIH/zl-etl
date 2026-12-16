@@ -112,25 +112,42 @@ CREATE TEMPORARY TABLE temp_patient_columns
 (
     patient_id      INT PRIMARY KEY,
     emr_id          VARCHAR(255),
+    loc_registered_id INT,
     loc_registered  VARCHAR(255),
     unknown_patient CHAR(1),
     gender          CHAR(1)
 );
 
-insert into temp_patient_columns (patient_id, emr_id, gender, loc_registered, unknown_patient)
+insert into temp_patient_columns (patient_id, emr_id, gender, unknown_patient)
 select x.patient_id,
        PATIENT_IDENTIFIER(x.patient_id, @primary_id_uuid),
-       (select p.gender from person p where p.person_id = x.patient_id and p.voided = 0),  -- GENDER() inlined
-       -- CHANGED: location of the most recent registration encounter (LOC_REGISTERED() took an arbitrary one)
-       (select location_name(r.location_id)
-          from encounter r
-         where r.patient_id = x.patient_id
-           and r.encounter_type = @registration_enc_type
-           and r.voided = 0
-         order by r.encounter_datetime desc, r.encounter_id desc
-         limit 1),
+       p.gender,  -- GENDER() inlined
        IF(UNKNOWN_PATIENT(x.patient_id) IS NULL,NULL,'1')
-from (select distinct patient_id from temp_report where patient_id is not null) x;
+from (select distinct patient_id from temp_report where patient_id is not null) x
+left join person p on p.person_id = x.patient_id and p.voided = 0;
+
+-- CHANGED: location of the most recent registration encounter (LOC_REGISTERED() took an arbitrary one)
+-- the patients' registration encounters, read once, then picked per patient
+DROP TEMPORARY TABLE IF EXISTS temp_lo_registration;
+CREATE TEMPORARY TABLE temp_lo_registration
+(patient_id INT, encounter_datetime DATETIME, encounter_id INT, location_id INT,
+ INDEX (patient_id, encounter_datetime, encounter_id))
+select r.patient_id, r.encounter_datetime, r.encounter_id, r.location_id
+from encounter r
+inner join temp_patient_columns x on x.patient_id = r.patient_id
+where r.encounter_type = @registration_enc_type
+  and r.voided = 0;
+
+update temp_patient_columns t
+set t.loc_registered_id =
+      (select r.location_id from temp_lo_registration r
+        where r.patient_id = t.patient_id
+        order by r.encounter_datetime desc, r.encounter_id desc
+        limit 1);
+
+update temp_patient_columns t
+inner join location l on l.location_id = t.loc_registered_id
+set t.loc_registered = l.name;
 
 -- ---------------------------------------------------------------
 -- specimen collection encounters: only those whose order number is in the report
@@ -191,26 +208,40 @@ SELECT e.encounter_id, e.encounter_datetime
 FROM (SELECT DISTINCT specimen_encounter_id FROM temp_report WHERE specimen_encounter_id IS NOT NULL) x
 INNER JOIN encounter e ON e.encounter_id = x.specimen_encounter_id;
 
+-- the specimen encounters' obs of the three questions, read once
+DROP TEMPORARY TABLE IF EXISTS temp_spec_obs;
+CREATE TEMPORARY TABLE temp_spec_obs
+(obs_id INT PRIMARY KEY, encounter_id INT, concept_id INT, value_coded INT, value_datetime DATETIME, date_created DATETIME,
+ INDEX (encounter_id, concept_id))
+select o.obs_id, o.encounter_id, o.concept_id, o.value_coded, o.value_datetime, o.date_created
+from obs o
+inner join temp_spec_enc t on t.encounter_id = o.encounter_id
+where o.voided = 0
+  and o.concept_id in (@test_location_c, @result_date_c, @coll_date_estimated_c);
+
 -- CHANGED: if a specimen encounter has more than one of these obs, use the most recent
 -- (results date: latest results date; test location / date estimated: latest entered).
 -- Was an arbitrary one.
 update temp_spec_enc t
 set t.test_location =
       (select concept_name(o.value_coded, @locale)
-         from obs o
-        where o.encounter_id = t.encounter_id and o.voided = 0 and o.concept_id = @test_location_c
+         from temp_spec_obs o
+        where o.encounter_id = t.encounter_id and o.concept_id = @test_location_c
         order by o.date_created desc, o.obs_id desc
-        limit 1),
-    t.result_date =
+        limit 1);
+-- (a temporary table can be read only once per statement)
+update temp_spec_enc t
+set t.result_date =
       (select o.value_datetime
-         from obs o
-        where o.encounter_id = t.encounter_id and o.voided = 0 and o.concept_id = @result_date_c
+         from temp_spec_obs o
+        where o.encounter_id = t.encounter_id and o.concept_id = @result_date_c
         order by o.value_datetime desc, o.date_created desc, o.obs_id desc
-        limit 1),
-    t.collection_date_estimated =
+        limit 1);
+update temp_spec_enc t
+set t.collection_date_estimated =
       (select concept_name(o.value_coded, @locale)
-         from obs o
-        where o.encounter_id = t.encounter_id and o.voided = 0 and o.concept_id = @coll_date_estimated_c
+         from temp_spec_obs o
+        where o.encounter_id = t.encounter_id and o.concept_id = @coll_date_estimated_c
         order by o.date_created desc, o.obs_id desc
         limit 1);
 
@@ -224,6 +255,8 @@ CREATE TEMPORARY TABLE temp_order_enc
     encounter_id          INT PRIMARY KEY,
     patient_id            INT,
     visit_id              INT,
+    location_id           INT,
+    encounter_datetime    DATETIME,
     age_at_encounter      INT,
     user_entered          VARCHAR(255),
     orderer_provider_type VARCHAR(255),
@@ -234,23 +267,109 @@ CREATE TEMPORARY TABLE temp_order_enc
 );
 
 INSERT INTO temp_order_enc
-    (encounter_id, patient_id, visit_id, age_at_encounter, user_entered, orderer_provider_type,
-     ordering_location, enc_site, visit_location_found, visit_location)
+    (encounter_id, patient_id, visit_id, location_id, encounter_datetime)
 SELECT e.encounter_id,
        e.patient_id,
        e.visit_id,
-       (select TIMESTAMPDIFF(YEAR, p.birthdate, e.encounter_datetime)
-          from person p where p.person_id = e.patient_id),                                -- age_at_enc() inlined
-       PROVIDER(e.encounter_id),
-       PROVIDER_TYPE(e.encounter_id),
-       (select l.name from location l where l.location_id = e.location_id),             -- ENCOUNTER_LOCATION_NAME() inlined
-       (select ls.site from locations ls where ls.location_id = e.location_id limit 1),
-       (select 1 from visit v inner join locations lv on lv.location_id = v.location_id
-          where v.visit_id = e.visit_id limit 1),
-       (select lv.location_name from visit v inner join locations lv on lv.location_id = v.location_id
-          where v.visit_id = e.visit_id limit 1)
+       e.location_id,
+       e.encounter_datetime
 FROM (SELECT DISTINCT order_encounter_id FROM temp_report WHERE order_encounter_id IS NOT NULL) x
 INNER JOIN encounter e ON e.encounter_id = x.order_encounter_id;
+
+-- age_at_enc() inlined
+update temp_order_enc t
+inner join person p on p.person_id = t.patient_id
+set t.age_at_encounter = TIMESTAMPDIFF(YEAR, p.birthdate, t.encounter_datetime);
+
+-- ENCOUNTER_LOCATION_NAME() inlined
+update temp_order_enc t
+inner join location l on l.location_id = t.location_id
+set t.ordering_location = l.name;
+
+-- site of each encounter location, once per location
+DROP TEMPORARY TABLE IF EXISTS temp_lo_sites;
+CREATE TEMPORARY TABLE temp_lo_sites (location_id INT PRIMARY KEY, site VARCHAR(255))
+select ls.location_id, ls.site
+from (select distinct location_id from temp_order_enc where location_id is not null) x
+inner join locations ls on ls.location_id = x.location_id;
+
+update temp_order_enc t
+inner join temp_lo_sites ls on ls.location_id = t.location_id
+set t.enc_site = ls.site;
+
+-- visit location (when the visit's location exists)
+update temp_order_enc t
+inner join visit v on v.visit_id = t.visit_id
+inner join location lv on lv.location_id = v.location_id
+set t.visit_location_found = 1,
+    t.visit_location = lv.name;
+
+-- provider (as provider()): the encounter's first non-voided encounter_provider (lowest id) whose provider
+-- has a non-voided name, named by that person's lowest non-voided person_name_id
+drop temporary table if exists temp_lo_provider;
+create temporary table temp_lo_provider (encounter_id int primary key, encounter_provider_id int, person_id int, provider_name varchar(255));
+insert into temp_lo_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and ep.encounter_id in (select encounter_id from temp_order_enc)
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_lo_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+create index temp_lo_provider_pi on temp_lo_provider(person_id);
+
+drop temporary table if exists temp_lo_provider_name;
+create temporary table temp_lo_provider_name (person_id int primary key, person_name_id int)
+select pn.person_id, min(pn.person_name_id) as person_name_id
+from person_name pn
+where pn.voided = 0
+and pn.person_id in (select person_id from temp_lo_provider)
+group by pn.person_id;
+
+update temp_lo_provider p
+inner join temp_lo_provider_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
+update temp_order_enc t
+inner join temp_lo_provider p on p.encounter_id = t.encounter_id
+set t.user_entered = p.provider_name;
+
+-- provider type (as PROVIDER_TYPE()): role of the encounter's first non-voided encounter_provider whose
+-- provider has a role
+DROP TEMPORARY TABLE IF EXISTS temp_lo_roles;
+CREATE TEMPORARY TABLE temp_lo_roles (provider_role_id INT PRIMARY KEY, name VARCHAR(255));
+insert into temp_lo_roles (provider_role_id)
+select distinct pv.provider_role_id
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+  and pv.provider_role_id is not null
+  and ep.encounter_id in (select encounter_id from temp_order_enc);
+update temp_lo_roles set name = provider_role_name(provider_role_id);
+delete from temp_lo_roles where name is null;
+
+DROP TEMPORARY TABLE IF EXISTS temp_lo_provider_type;
+CREATE TEMPORARY TABLE temp_lo_provider_type (encounter_id INT PRIMARY KEY, encounter_provider_id INT)
+select ep.encounter_id, min(ep.encounter_provider_id) as encounter_provider_id
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+inner join temp_lo_roles r on r.provider_role_id = pv.provider_role_id
+where ep.voided = 0
+  and ep.encounter_id in (select encounter_id from temp_order_enc)
+group by ep.encounter_id;
+
+update temp_order_enc t
+inner join temp_lo_provider_type pt on pt.encounter_id = t.encounter_id
+inner join encounter_provider ep on ep.encounter_provider_id = pt.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+inner join temp_lo_roles r on r.provider_role_id = pv.provider_role_id
+set t.orderer_provider_type = r.name;
 
 -- ---------------------------------------------------------------
 -- concept names, once per concept
