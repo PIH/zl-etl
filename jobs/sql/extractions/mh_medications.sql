@@ -15,6 +15,7 @@ encounter_location_name varchar(50),
 site varchar(255),
 visit_id int,
 visit_location varchar(50),
+creator int,
 encounter_creator varchar(50),
 provider varchar(50),
 medication_name varchar(500),
@@ -22,9 +23,14 @@ dosage int,
 dosage_unit varchar(50)
 );
 
+set @c_pih_10742 = concept_from_mapping('PIH','10742');
+set @c_pih_10634 = concept_from_mapping('PIH','10634');
+set @c_pih_10744 = concept_from_mapping('PIH','10744');
+set @c_pih_9073 = concept_from_mapping('PIH','9073');
+
 DROP TABLE IF EXISTS temp_encounter;
 CREATE TEMPORARY TABLE temp_encounter AS
-SELECT patient_id, encounter_id, encounter_datetime, encounter_type, visit_id
+SELECT patient_id, encounter_id, encounter_datetime, encounter_type, visit_id, location_id, creator
 FROM encounter e
 WHERE e.encounter_type =@mh_enctype
 AND e.voided =0
@@ -41,21 +47,66 @@ WHERE o.voided =0;
 
 create index temp_obs_c1 on temp_obs(encounter_id, concept_id);
 create index temp_obs_c2 on temp_obs(obs_group_id, concept_id);
+create index temp_obs_c3 on temp_obs(obs_id);
 
-INSERT INTO all_mh_medications(patient_id,emr_id,encounter_id,obs_group_id,encounter_datetime,encounter_location_name,visit_id,encounter_creator,provider)
+INSERT INTO all_mh_medications(patient_id,encounter_id,obs_group_id,encounter_datetime,encounter_location_name,visit_id,creator)
 SELECT
 DISTINCT
-patient_id,
-zlemr(patient_id) emr_id,
+e.patient_id,
 e.encounter_id,
 o.obs_id AS obs_group_id,
 e.encounter_datetime ,
-encounter_location_name(e.encounter_id) encounter_location_name,
+l.name encounter_location_name,
 e.visit_id,
-encounter_creator(e.encounter_id) encounter_creator,
-provider(e.encounter_id) provider
+e.creator
 FROM temp_encounter e INNER JOIN temp_obs o ON e.encounter_id=o.encounter_id
-AND concept_id=concept_from_mapping('PIH','10742');
+AND o.concept_id=@c_pih_10742
+LEFT OUTER JOIN location l ON l.location_id = e.location_id;
+
+create index all_mh_medications_ei on all_mh_medications(encounter_id);
+create index all_mh_medications_ogi on all_mh_medications(obs_group_id);
+
+-- emr_id once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_emrids;
+CREATE TEMPORARY TABLE temp_mh_med_emrids (patient_id int primary key, emr_id varchar(50));
+INSERT INTO temp_mh_med_emrids(patient_id) SELECT DISTINCT patient_id FROM all_mh_medications;
+UPDATE temp_mh_med_emrids SET emr_id = zlemr(patient_id);
+
+UPDATE all_mh_medications t
+INNER JOIN temp_mh_med_emrids i ON i.patient_id = t.patient_id
+SET t.emr_id = i.emr_id;
+
+-- encounter_creator once per user
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_users;
+CREATE TEMPORARY TABLE temp_mh_med_users (creator int primary key, creator_name text);
+INSERT INTO temp_mh_med_users(creator) SELECT DISTINCT creator FROM all_mh_medications WHERE creator IS NOT NULL;
+UPDATE temp_mh_med_users SET creator_name = person_name_of_user(creator);
+
+UPDATE all_mh_medications t
+INNER JOIN temp_mh_med_users u ON u.creator = t.creator
+SET t.encounter_creator = u.creator_name;
+
+-- provider: the first non-voided encounter provider (by encounter_provider_id) that has a non-voided name
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_provider;
+CREATE TEMPORARY TABLE temp_mh_med_provider (encounter_id int primary key, encounter_provider_id int, provider_name text);
+INSERT INTO temp_mh_med_provider(encounter_id, encounter_provider_id)
+SELECT ep.encounter_id, min(ep.encounter_provider_id)
+FROM encounter_provider ep
+INNER JOIN temp_encounter e ON e.encounter_id = ep.encounter_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+WHERE ep.voided = 0
+AND EXISTS (SELECT 1 FROM person_name pn WHERE pn.person_id = pv.person_id AND pn.voided = 0)
+GROUP BY ep.encounter_id;
+
+UPDATE temp_mh_med_provider t
+INNER JOIN encounter_provider ep ON ep.encounter_provider_id = t.encounter_provider_id
+INNER JOIN provider pv ON pv.provider_id = ep.provider_id
+SET t.provider_name = (SELECT CONCAT(pn.given_name, ' ', pn.family_name) FROM person_name pn
+    WHERE pn.person_id = pv.person_id AND pn.voided = 0 ORDER BY pn.person_name_id LIMIT 1);
+
+UPDATE all_mh_medications t
+INNER JOIN temp_mh_med_provider p ON p.encounter_id = t.encounter_id
+SET t.provider = p.provider_name;
 
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 UPDATE all_mh_medications t
@@ -73,9 +124,26 @@ SET t.visit_location = l.location_name,
     t.site = l.location_name;
 
 
-UPDATE all_mh_medications SET medication_name=obs_from_group_id_value_coded_list(obs_group_id,'PIH','10634','en');
-UPDATE all_mh_medications SET dosage_unit=obs_from_group_id_value_coded_list(obs_group_id,'PIH','10744','en');
-UPDATE all_mh_medications SET dosage=obs_from_group_id_value_numeric_from_temp(obs_group_id,'PIH','9073');
+UPDATE all_mh_medications t
+INNER JOIN (SELECT obs_group_id, group_concat(distinct concept_name(value_coded, 'en') order by concept_name(value_coded, 'en') separator ' | ') AS names
+    FROM temp_obs WHERE concept_id = @c_pih_10634 GROUP BY obs_group_id) x ON x.obs_group_id = t.obs_group_id
+SET t.medication_name = x.names;
+
+UPDATE all_mh_medications t
+INNER JOIN (SELECT obs_group_id, group_concat(distinct concept_name(value_coded, 'en') order by concept_name(value_coded, 'en') separator ' | ') AS names
+    FROM temp_obs WHERE concept_id = @c_pih_10744 GROUP BY obs_group_id) x ON x.obs_group_id = t.obs_group_id
+SET t.dosage_unit = x.names;
+
+-- the latest entered dose obs of the group
+DROP TEMPORARY TABLE IF EXISTS temp_mh_med_dose;
+CREATE TEMPORARY TABLE temp_mh_med_dose (obs_group_id int primary key, obs_id int);
+INSERT INTO temp_mh_med_dose(obs_group_id, obs_id)
+SELECT obs_group_id, max(obs_id) FROM temp_obs WHERE concept_id = @c_pih_9073 AND obs_group_id IS NOT NULL GROUP BY obs_group_id;
+
+UPDATE all_mh_medications t
+INNER JOIN temp_mh_med_dose x ON x.obs_group_id = t.obs_group_id
+INNER JOIN temp_obs o ON o.obs_id = x.obs_id
+SET t.dosage = o.value_numeric;
 
 
 SELECT
