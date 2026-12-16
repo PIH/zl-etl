@@ -137,7 +137,18 @@ drop temporary table if exists temp_procedure_users;
 create temporary table temp_procedure_users (creator int primary key, entered_by varchar(150));
 insert into temp_procedure_users (creator)
 select distinct creator from temp_procedure where creator is not null;
-update temp_procedure_users set entered_by = person_name_of_user(creator);
+-- user names as person_name_of_user(): the user's non-voided names, preferred then latest created then highest id
+drop temporary table if exists temp_procedure_user_names;
+create temporary table temp_procedure_user_names
+(person_name_id int primary key, user_id int, preferred tinyint(1), date_created datetime, given_name varchar(50), family_name varchar(50),
+ index temp_procedure_user_names_pick (user_id, preferred, date_created, person_name_id))
+select pn.person_name_id, u.user_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id
+where pn.voided = 0
+  and u.user_id in (select creator from temp_procedure_users);
+
+update temp_procedure_users t set t.entered_by = (select concat(n.given_name, ' ', n.family_name) from temp_procedure_user_names n where n.user_id = t.creator order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 create index temp_procedure_ci on temp_procedure(creator);
 update temp_procedure tp
@@ -308,7 +319,19 @@ drop temporary table if exists temp_procedure_patients;
 create temporary table temp_procedure_patients (patient_id int primary key, emr_id varchar(50));
 insert into temp_procedure_patients (patient_id)
 select distinct patient_id from temp_procedure where patient_id is not null;
-update temp_procedure_patients set emr_id = zlemr(patient_id);
+-- identifiers as patient_identifier(): non-voided, of the type, preferred then latest created then highest id
+drop temporary table if exists temp_procedure_emr_ids;
+create temporary table temp_procedure_emr_ids
+(patient_identifier_id int primary key, patient_id int, identifier varchar(50), preferred tinyint(1), date_created datetime,
+ index temp_procedure_emr_ids_pick (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_identifier_id, i.patient_id, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+where (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
+  and i.voided = 0
+  and i.patient_id in (select patient_id from temp_procedure_patients);
+
+update temp_procedure_patients t set t.emr_id = (select i.identifier from temp_procedure_emr_ids i where i.patient_id = t.patient_id order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 select
 pp.emr_id emr_id,
