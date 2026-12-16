@@ -46,11 +46,9 @@ copd bit
 
 -- ################# Temp table Defintions ##############################################################3
 
+-- patients with a non-voided echo encounter; emr_id is the ZL EMR ID (filled below)
 DROP TEMPORARY TABLE IF EXISTS patient_list;
-CREATE TEMPORARY TABLE patient_list AS
-SELECT DISTINCT  p.patient_id, pi2.identifier emr_id
-FROM patient p INNER JOIN patient_identifier pi2 ON p.patient_id =pi2.patient_id
-GROUP BY p.patient_id ;
+CREATE TEMPORARY TABLE patient_list (patient_id int primary key, emr_id varchar(50));
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters;
 CREATE TEMPORARY TABLE  patient_echo_encounters AS 
@@ -91,6 +89,11 @@ FROM (SELECT DISTINCT patient_id FROM patient_echo_encounters WHERE voided = 0) 
 UPDATE temp_echo_latest l
 INNER JOIN encounter e ON e.encounter_id = l.encounter_id
 SET l.encounter_datetime = e.encounter_datetime;
+
+INSERT INTO patient_list(patient_id)
+SELECT l.patient_id FROM temp_echo_latest l
+INNER JOIN patient p ON p.patient_id = l.patient_id AND p.voided = 0;
+UPDATE patient_list SET emr_id = zlemr(patient_id);
 
 -- ################# Insert Patients List ##################################################
 INSERT INTO echo_summary_table (patient_id, emrid, age, sex, department, commune, locality, section_communal,heart_failure)
