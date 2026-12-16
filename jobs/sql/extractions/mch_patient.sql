@@ -260,8 +260,18 @@ INNER JOIN temp_cs_obs o ON o.person_id = tm.patient_id
     SET tm.marital_status = o.marital_status;
    
 # locality
--- the latest entered address (highest person_address_id) (P10)
-UPDATE temp_mch_patient tm JOIN (SELECT person_id, MAX(person_address_id) AS person_address_id FROM person_address GROUP BY person_id) l ON l.person_id = tm.patient_id
+-- the current address, picked as person_address_one() and the current_name_address view do:
+-- non-voided, preferred first, then latest entered (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_mch_patient_address;
+CREATE TEMPORARY TABLE temp_mch_patient_address (patient_id INT(11) PRIMARY KEY, person_address_id INT(11));
+INSERT INTO temp_mch_patient_address (patient_id, person_address_id)
+SELECT t.patient_id,
+       (SELECT a2.person_address_id FROM person_address a2
+        WHERE a2.person_id = t.patient_id AND a2.voided = 0
+        ORDER BY a2.preferred DESC, a2.date_created DESC, a2.person_address_id DESC LIMIT 1)
+FROM (SELECT DISTINCT patient_id FROM temp_mch_patient) t;
+
+UPDATE temp_mch_patient tm JOIN temp_mch_patient_address l ON l.patient_id = tm.patient_id
     JOIN person_address o ON o.person_address_id = l.person_address_id
     SET locality = o.address1;
 
