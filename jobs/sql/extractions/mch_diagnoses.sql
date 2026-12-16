@@ -101,21 +101,29 @@ create index temp_mch_diagnoses_ei on temp_mch_diagnoses(encounter_id);
 create index temp_mch_diagnoses_pi on temp_mch_diagnoses(patient_id);
 create index temp_mch_diagnoses_ogi on temp_mch_diagnoses(obs_group_id);
 
--- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
 drop temporary table if exists temp_mch_diagnoses_emrids;
-create temporary table temp_mch_diagnoses_emrids (patient_id int primary key, patient_identifier_id int);
-insert into temp_mch_diagnoses_emrids (patient_id, patient_identifier_id)
-select t.patient_id,
-    (select i.patient_identifier_id from patient_identifier i
-     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
-     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
-     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
-from (select distinct patient_id as patient_id from temp_mch_diagnoses) t;
+create temporary table temp_mch_diagnoses_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_mch_diagnoses) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_mch_diagnoses_emrids_k on temp_mch_diagnoses_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_diagnoses_emrids_pick;
+create temporary table temp_mch_diagnoses_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_diagnoses_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_diagnoses_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_diagnoses where patient_id is not null) t;
 
 update temp_mch_diagnoses x
-inner join temp_mch_diagnoses_emrids p on p.patient_id = x.patient_id
-inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
-set x.emr_id = i.identifier;
+inner join temp_mch_diagnoses_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.emr_id = b.identifier;
 
 update temp_mch_diagnoses tm
 inner join encounter e on e.voided = 0 and tm.encounter_id = e.encounter_id
@@ -129,23 +137,40 @@ update temp_mch_diagnoses t
 inner join locations ls on ls.location_id = t.location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
--- entered_by: the encounter creator's name as encounter_creator_name() / person_name_of_user() pick it
--- (preferred, then latest entered), found once per user
+drop temporary table if exists temp_mch_diagnoses_creators;
+create temporary table temp_mch_diagnoses_creators (user_id int primary key, user_name text);
+insert into temp_mch_diagnoses_creators (user_id)
+select distinct e.creator from temp_mch_diagnoses t inner join encounter e on e.encounter_id = t.encounter_id;
+
+-- entered_by: the encounter creator's name, as encounter_creator_name() / person_name_of_user() pick it
+-- (preferred, then latest entered), once per user
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
 drop temporary table if exists temp_mch_diagnoses_users;
-create temporary table temp_mch_diagnoses_users (user_id int primary key, person_name_id int);
-insert into temp_mch_diagnoses_users (user_id, person_name_id)
-select u.user_id,
-    (select pn.person_name_id from person_name pn
-     where pn.person_id = u.person_id and pn.voided = 0
-     order by pn.preferred desc, pn.date_created desc, pn.person_name_id desc limit 1)
-from users u
-inner join (select distinct e.creator from temp_mch_diagnoses t inner join encounter e on e.encounter_id = t.encounter_id) c
-    on c.creator = u.user_id;
+create temporary table temp_mch_diagnoses_users
+select u.user_id as pick_key, b.person_name_id as pick_id, b.preferred, b.date_created
+from person_name b
+inner join users u on u.person_id = b.person_id
+inner join (select distinct user_id as pick_key from temp_mch_diagnoses_creators) t on t.pick_key = u.user_id
+where b.voided = 0;
+create index temp_mch_diagnoses_users_k on temp_mch_diagnoses_users(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_diagnoses_users_pick;
+create temporary table temp_mch_diagnoses_users_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_diagnoses_users_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_diagnoses_users c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct user_id as pick_key from temp_mch_diagnoses_creators where user_id is not null) t;
+
+update temp_mch_diagnoses_creators x
+inner join temp_mch_diagnoses_users_pick p on p.pick_key = x.user_id
+inner join person_name b on b.person_name_id = p.pick_id
+set x.user_name = concat(b.given_name, ' ', b.family_name);
+
 update temp_mch_diagnoses t
 inner join encounter e on e.encounter_id = t.encounter_id
-inner join temp_mch_diagnoses_users u on u.user_id = e.creator
-inner join person_name pn on pn.person_name_id = u.person_name_id
-set t.entered_by = concat(pn.given_name, ' ', pn.family_name);
+inner join temp_mch_diagnoses_creators u on u.user_id = e.creator
+set t.entered_by = u.user_name;
 
 -- provider: as provider(), the first non-voided encounter provider (by encounter_provider_id) that has a
 -- non-voided name, named by that person's first non-voided name; once per encounter

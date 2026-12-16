@@ -83,21 +83,29 @@ ORDER BY o.encounter_id, o.obs_id;
 CREATE INDEX temp_mch_pregnancy_eid ON temp_mch_pregnancy(encounter_id);
 CREATE INDEX temp_mch_pregnancy_pid ON temp_mch_pregnancy(patient_id);
 
--- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
 drop temporary table if exists temp_mch_pregnancy_emrids;
-create temporary table temp_mch_pregnancy_emrids (patient_id int primary key, patient_identifier_id int);
-insert into temp_mch_pregnancy_emrids (patient_id, patient_identifier_id)
-select t.patient_id,
-    (select i.patient_identifier_id from patient_identifier i
-     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
-     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
-     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
-from (select distinct patient_id as patient_id from temp_mch_pregnancy) t;
+create temporary table temp_mch_pregnancy_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_mch_pregnancy) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_mch_pregnancy_emrids_k on temp_mch_pregnancy_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_pregnancy_emrids_pick;
+create temporary table temp_mch_pregnancy_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_pregnancy_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_pregnancy_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_pregnancy where patient_id is not null) t;
 
 update temp_mch_pregnancy x
-inner join temp_mch_pregnancy_emrids p on p.patient_id = x.patient_id
-inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
-set x.emr_id = i.identifier;
+inner join temp_mch_pregnancy_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.emr_id = b.identifier;
 
 -- the MCH enrollment active on the encounter date, as patient_program_id_from_encounter() picks it:
 -- candidate enrollments once, then the latest enrolled per encounter

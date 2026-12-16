@@ -209,21 +209,29 @@ FROM temp_final_mch;
 
 CREATE INDEX tmp_pid ON temp_mch_patient(patient_id);
 
--- ZL EMR ID as zlemr() picks it, found once per patient (the form of P4's "After")
+-- ZL EMR ID as zlemr() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
 drop temporary table if exists temp_mch_patient_emrids;
-create temporary table temp_mch_patient_emrids (patient_id int primary key, patient_identifier_id int);
-insert into temp_mch_patient_emrids (patient_id, patient_identifier_id)
-select t.patient_id,
-    (select i.patient_identifier_id from patient_identifier i
-     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
-     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID')
-     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1)
-from (select distinct patient_id as patient_id from temp_mch_patient) t;
+create temporary table temp_mch_patient_emrids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_mch_patient) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'ZL EMR ID' or pit.uuid = 'ZL EMR ID');
+create index temp_mch_patient_emrids_k on temp_mch_patient_emrids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_patient_emrids_pick;
+create temporary table temp_mch_patient_emrids_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_patient_emrids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_patient_emrids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_patient where patient_id is not null) t;
 
 update temp_mch_patient x
-inner join temp_mch_patient_emrids p on p.patient_id = x.patient_id
-inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
-set x.mch_emr_id = i.identifier;
+inner join temp_mch_patient_emrids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.mch_emr_id = b.identifier;
 
 ## Delete test patients
 DELETE FROM temp_mch_patient WHERE
@@ -235,28 +243,36 @@ DELETE FROM temp_mch_patient WHERE
             AND a.value = 'true' AND t.name = 'Test Patient'
     );
 
--- each patient's current name (as the current_name_address view picks it), picked once per patient (P4)
-DROP TEMPORARY TABLE IF EXISTS temp_mch_patient_name;
-CREATE TEMPORARY TABLE temp_mch_patient_name (patient_id INT(11) PRIMARY KEY, person_name_id INT(11));
-INSERT INTO temp_mch_patient_name (patient_id, person_name_id)
-SELECT t.patient_id,
-       (SELECT n2.person_name_id FROM person_name n2
-        WHERE n2.person_id = t.patient_id AND n2.voided = 0
-        ORDER BY n2.preferred DESC, n2.date_created DESC, n2.person_name_id DESC LIMIT 1)
-FROM (SELECT DISTINCT patient_id FROM temp_mch_patient) t;
+-- each patient's current name, as the current_name_address view picks it (P4)
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_mch_patient_name;
+create temporary table temp_mch_patient_name
+select b.person_id as pick_key, b.person_name_id as pick_id, b.preferred, b.date_created
+from person_name b
+inner join (select distinct patient_id as pick_key from temp_mch_patient) t on t.pick_key = b.person_id
+where b.voided = 0;
+create index temp_mch_patient_name_k on temp_mch_patient_name(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_patient_name_pick;
+create temporary table temp_mch_patient_name_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_patient_name_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_patient_name c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_patient where patient_id is not null) t;
+
+update temp_mch_patient x
+inner join temp_mch_patient_name_pick p on p.pick_key = x.patient_id
+inner join person_name b on b.person_name_id = p.pick_id
+set x.family_name = b.family_name,
+    x.given_name = b.given_name,
+    x.nick_name = b.middle_name;
 
 UPDATE temp_mch_patient tm JOIN person p ON p.person_id = tm.patient_id
     SET tm.gender = p.gender,
         tm.birthdate = p.birthdate,
         tm.birthdate_estimated = p.birthdate_estimated,
         tm.age = TIMESTAMPDIFF(YEAR,p.birthdate, NOW());
-
-UPDATE temp_mch_patient tm
-    JOIN temp_mch_patient_name tn ON tn.patient_id = tm.patient_id
-    JOIN person_name n ON n.person_name_id = tn.person_name_id
-    SET tm.family_name = n.family_name,
-        tm.given_name = n.given_name,
-        tm.nick_name = n.middle_name;
 
 # civil status
 drop temporary table if exists temp_reg_encounters;
@@ -287,20 +303,29 @@ INNER JOIN temp_cs_obs o ON o.person_id = tm.patient_id
     SET tm.marital_status = o.marital_status;
    
 # locality
--- the current address, picked as person_address_one() and the current_name_address view do:
--- non-voided, preferred first, then latest entered (P10)
-DROP TEMPORARY TABLE IF EXISTS temp_mch_patient_address;
-CREATE TEMPORARY TABLE temp_mch_patient_address (patient_id INT(11) PRIMARY KEY, person_address_id INT(11));
-INSERT INTO temp_mch_patient_address (patient_id, person_address_id)
-SELECT t.patient_id,
-       (SELECT a2.person_address_id FROM person_address a2
-        WHERE a2.person_id = t.patient_id AND a2.voided = 0
-        ORDER BY a2.preferred DESC, a2.date_created DESC, a2.person_address_id DESC LIMIT 1)
-FROM (SELECT DISTINCT patient_id FROM temp_mch_patient) t;
+-- the current address, as person_address_one() and the current_name_address view pick it:
+-- non-voided, preferred first, then latest entered
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
+drop temporary table if exists temp_mch_patient_address;
+create temporary table temp_mch_patient_address
+select b.person_id as pick_key, b.person_address_id as pick_id, b.preferred, b.date_created
+from person_address b
+inner join (select distinct patient_id as pick_key from temp_mch_patient) t on t.pick_key = b.person_id
+where b.voided = 0;
+create index temp_mch_patient_address_k on temp_mch_patient_address(pick_key, preferred, date_created, pick_id);
 
-UPDATE temp_mch_patient tm JOIN temp_mch_patient_address l ON l.patient_id = tm.patient_id
-    JOIN person_address o ON o.person_address_id = l.person_address_id
-    SET locality = o.address1;
+drop temporary table if exists temp_mch_patient_address_pick;
+create temporary table temp_mch_patient_address_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_patient_address_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_patient_address c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created desc, c.pick_id desc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_patient where patient_id is not null) t;
+
+update temp_mch_patient x
+inner join temp_mch_patient_address_pick p on p.pick_key = x.patient_id
+inner join person_address b on b.person_address_id = p.pick_id
+set x.locality = b.address1;
 
 ## age category
 UPDATE temp_mch_patient tm SET age_cat_1 =  CASE WHEN tm.age < 10 THEN "Group 1"
@@ -317,21 +342,29 @@ UPDATE temp_mch_patient tm SET age_cat_1 =  CASE WHEN tm.age < 10 THEN "Group 1"
     END;
 
 # Dossier Number
--- Dossier number (e66645eb-03a8-4991-b4ce-e87318e37566) as dosId() picks it, found once per patient (the form of P4's "After")
+-- Dossier number (e66645eb-03a8-4991-b4ce-e87318e37566) as dosId() picks it, once per patient
+-- (candidate rows copied once into an indexed temp table, one picked per key with the function's order)
 drop temporary table if exists temp_mch_patient_dosids;
-create temporary table temp_mch_patient_dosids (patient_id int primary key, patient_identifier_id int);
-insert into temp_mch_patient_dosids (patient_id, patient_identifier_id)
-select t.patient_id,
-    (select i.patient_identifier_id from patient_identifier i
-     inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
-     where i.patient_id = t.patient_id and i.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566')
-     order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1)
-from (select distinct patient_id as patient_id from temp_mch_patient) t;
+create temporary table temp_mch_patient_dosids
+select b.patient_id as pick_key, b.patient_identifier_id as pick_id, b.preferred, b.date_created
+from patient_identifier b
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = b.identifier_type
+inner join (select distinct patient_id as pick_key from temp_mch_patient) t on t.pick_key = b.patient_id
+where b.voided = 0 and (pit.name = 'e66645eb-03a8-4991-b4ce-e87318e37566' or pit.uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566');
+create index temp_mch_patient_dosids_k on temp_mch_patient_dosids(pick_key, preferred, date_created, pick_id);
+
+drop temporary table if exists temp_mch_patient_dosids_pick;
+create temporary table temp_mch_patient_dosids_pick (pick_key int primary key, pick_id int);
+insert into temp_mch_patient_dosids_pick (pick_key, pick_id)
+select t.pick_key,
+    (select c.pick_id from temp_mch_patient_dosids c where c.pick_key = t.pick_key
+     order by c.preferred desc, c.date_created asc, c.pick_id asc limit 1)
+from (select distinct patient_id as pick_key from temp_mch_patient where patient_id is not null) t;
 
 update temp_mch_patient x
-inner join temp_mch_patient_dosids p on p.patient_id = x.patient_id
-inner join patient_identifier i on i.patient_identifier_id = p.patient_identifier_id
-set x.dossier_id = i.identifier;
+inner join temp_mch_patient_dosids_pick p on p.pick_key = x.patient_id
+inner join patient_identifier b on b.patient_identifier_id = p.pick_id
+set x.dossier_id = b.identifier;
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
 -- the latest entered Health Center attribute (highest person_attribute_id) (P10)
