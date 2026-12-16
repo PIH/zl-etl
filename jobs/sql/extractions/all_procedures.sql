@@ -72,11 +72,48 @@ date_created,
 creator
 from obs where voided = 0 and concept_id in (@procedure1, @procedure2, @non_coded_procedure);
 
+create index temp_procedure_ei on temp_procedure(encounter_id);
+
+-- provider (as provider()): the encounter's first non-voided encounter_provider (lowest id) whose provider
+-- has a non-voided name, named by that person's lowest non-voided person_name_id
+drop temporary table if exists temp_procedure_provider;
+create temporary table temp_procedure_provider (encounter_id int primary key, encounter_provider_id int, person_id int, provider_name varchar(255));
+insert into temp_procedure_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and ep.encounter_id in (select encounter_id from temp_procedure)
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_procedure_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+set p.person_id = pv.person_id;
+create index temp_procedure_provider_pi on temp_procedure_provider(person_id);
+
+drop temporary table if exists temp_procedure_provider_name;
+create temporary table temp_procedure_provider_name (person_id int primary key, person_name_id int)
+select pn.person_id, min(pn.person_name_id) as person_name_id
+from person_name pn
+where pn.voided = 0
+and pn.person_id in (select person_id from temp_procedure_provider)
+group by pn.person_id;
+
+update temp_procedure_provider p
+inner join temp_procedure_provider_name n on n.person_id = p.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
+-- encounter type: as encounter_type_name(), non-retired types only
 update temp_procedure tp join encounter e on e.voided = 0 and e.encounter_id = tp.encounter_id
+left outer join encounter_type et on et.encounter_type_id = e.encounter_type and et.retired = 0
+left outer join temp_procedure_provider pr on pr.encounter_id = e.encounter_id
 set tp.visit_id =  e.visit_id,
     tp.location_id = e.location_id,
-    tp.encounter_type = encounter_type_name(e.encounter_id),
-    tp.provider = provider(e.encounter_id),
+    tp.encounter_type = et.name,
+    tp.provider = pr.provider_name,
     tp.encounter_datetime = e.encounter_datetime;
 
 create index temp_procedure_li on temp_procedure(location_id);
@@ -93,7 +130,17 @@ if(concept_id in (@procedure1, @procedure2), concept_name(tp.value_coded, 'en'),
 ),
 procedure_coded = if(concept_id in (@procedure1, @procedure2), 1, 0);
 
-update temp_procedure tp set entered_by  = person_name_of_user(tp.creator);
+-- entered by, once per user
+drop temporary table if exists temp_procedure_users;
+create temporary table temp_procedure_users (creator int primary key, entered_by varchar(150));
+insert into temp_procedure_users (creator)
+select distinct creator from temp_procedure where creator is not null;
+update temp_procedure_users set entered_by = person_name_of_user(creator);
+
+create index temp_procedure_ci on temp_procedure(creator);
+update temp_procedure tp
+inner join temp_procedure_users u on u.creator = tp.creator
+set tp.entered_by = u.entered_by;
 
 #oophorectomy
 set @bilateral_salpingo_oophorectomy = concept_from_mapping('PIH',	'10796');
@@ -254,8 +301,15 @@ inner join locations ls on ls.location_id = v.location_id
 set t.visit_location = ls.location_name,
     t.site = ls.location_name;
 
+-- emr id, once per patient
+drop temporary table if exists temp_procedure_patients;
+create temporary table temp_procedure_patients (patient_id int primary key, emr_id varchar(50));
+insert into temp_procedure_patients (patient_id)
+select distinct patient_id from temp_procedure where patient_id is not null;
+update temp_procedure_patients set emr_id = zlemr(patient_id);
+
 select
-zlemr(patient_id) emr_id,
+pp.emr_id emr_id,
 encounter_id,
 obs_id,
 visit_id,
@@ -290,4 +344,5 @@ leep,
 myomectomy,
 iud_fp,
 ccv_contraception
-from temp_procedure 
+from temp_procedure tp
+left outer join temp_procedure_patients pp on pp.patient_id = tp.patient_id 
