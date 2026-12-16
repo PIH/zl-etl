@@ -62,10 +62,25 @@ CREATE INDEX ncd_patient_table_pid ON ncd_patient_table(patient_id);
 -- -------------------------------------------------------- birth date, gender, state, city-----------------------
 
 UPDATE ncd_patient_table tt
-SET tt.birthdate= birthdate(tt.patient_id),
-tt.sex=gender(tt.patient_id),
-tt.department = person_address_state_province(tt.patient_id),
-tt.commune =person_address_city_village(tt.patient_id);
+INNER JOIN person p ON p.person_id = tt.patient_id
+SET tt.birthdate = p.birthdate,
+tt.sex = if(p.voided = 0, p.gender, null);
+
+-- the preferred, then latest, address of each patient, picked once
+drop temporary table if exists temp_ncd_address;
+create temporary table temp_ncd_address (patient_id int primary key, person_address_id int);
+insert into temp_ncd_address(patient_id, person_address_id)
+select tt.patient_id,
+	(select a.person_address_id from person_address a
+	where a.voided = 0 and a.person_id = tt.patient_id
+	order by a.preferred desc, a.date_created desc, a.person_address_id desc limit 1)
+from ncd_patient_table tt;
+
+UPDATE ncd_patient_table tt
+INNER JOIN temp_ncd_address ta ON ta.patient_id = tt.patient_id
+INNER JOIN person_address a ON a.person_address_id = ta.person_address_id
+SET tt.department = a.state_province,
+tt.commune = a.city_village;
 
 -- -------------------------------------------------------- Enrolled date, location of enrollment  and ncd_current_location -----------------------
 drop table if exists temp_ncd_encounters;
@@ -88,29 +103,34 @@ set  t.ncd_latest_encounter_date =
 	(select date(max(encounter_datetime)) from temp_ncd_encounters e 
 	where e.patient_id = t.patient_id);
 	
-UPDATE 
-ncd_patient_table tt INNER JOIN (
-  SELECT patient_id,min(date_enrolled) date_enrolled
-  FROM patient_program pp
-  WHERE program_id=@ncd_program_id
-  GROUP BY patient_id 
-  ORDER BY date_enrolled ASC) st on st.patient_id = tt.patient_id
-SET tt.ncd_enrollment_date=CAST(st.date_enrolled AS date);
-
+-- NCD enrollments of these patients, copied once
+drop temporary table if exists temp_ncd_programs;
+create temporary table temp_ncd_programs
+select pp.patient_program_id, pp.patient_id, pp.date_enrolled, pp.date_completed, pp.location_id
+from patient_program pp
+inner join ncd_patient_table t on t.patient_id = pp.patient_id
+where pp.program_id = @ncd_program_id
+and pp.voided = 0;
+create index temp_ncd_programs_pi on temp_ncd_programs(patient_id);
 
 update ncd_patient_table t
-set ncd_enrollment_date = 
-	(select min(date(date_enrolled)) from patient_program pp 
-	where pp.patient_id  = t.patient_id 
-	and voided = 0
-	and pp.program_id = @ncd_program_id);
+inner join (select patient_id, min(date(date_enrolled)) as date_enrolled from temp_ncd_programs group by patient_id) pp
+	on pp.patient_id = t.patient_id
+set t.ncd_enrollment_date = pp.date_enrolled;
 
 update ncd_patient_table t
 set ncd_enrollment_date = ncd_first_encounter_date where ncd_enrollment_date is null;
 
  
-UPDATE ncd_patient_table tt set ncd_enrollment_location = initialProgramLocation(patient_id, @ncd_program_id);
-UPDATE ncd_patient_table tt set ncd_current_location = currentProgramLocation(patient_id, @ncd_program_id);
+-- first and latest enrollment, as initialProgramLocation / currentProgramLocation order them
+UPDATE ncd_patient_table tt
+set ncd_enrollment_location = (select l.name from temp_ncd_programs pp left outer join location l on l.location_id = pp.location_id
+	where pp.patient_id = tt.patient_id
+	order by pp.date_enrolled asc, ifnull(pp.date_completed,'9999-12-31') asc, pp.patient_program_id asc limit 1);
+UPDATE ncd_patient_table tt
+set ncd_current_location = (select l.name from temp_ncd_programs pp left outer join location l on l.location_id = pp.location_id
+	where pp.patient_id = tt.patient_id
+	order by pp.date_enrolled desc, ifnull(pp.date_completed,'9999-12-31') desc, pp.patient_program_id desc limit 1);
 
 -- -------------------------------------------------------- death flag, death date -----------------------
 UPDATE ncd_patient_table tt INNER JOIN (
@@ -132,28 +152,33 @@ set tt.health_center = l.name,
 
 -- -------------------------------------------------------- program state, last status date -----------------------
 
+-- NCD program states of these patients, copied once
+drop temporary table if exists temp_ncd_states;
+create temporary table temp_ncd_states
+SELECT pp.patient_id, ps.patient_state_id, ps.start_date, concept_name(pws.concept_id , 'en') AS state_name
+from patient_state ps
+INNER JOIN patient_program pp ON pp.patient_program_id =ps.patient_program_id 
+inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
+inner join ncd_patient_table t on t.patient_id = pp.patient_id
+WHERE  pp.program_id =@ncd_program_id;
+create index temp_ncd_states_pi on temp_ncd_states(patient_id, start_date);
+
 UPDATE ncd_patient_table tt 
 SET tt.ncd_status = (
-	SELECT concept_name(pws.concept_id , 'en') AS ncd_status
-	from patient_state ps
-	INNER JOIN patient_program pp ON pp.patient_program_id =ps.patient_program_id 
-	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
-	WHERE  pp.program_id =@ncd_program_id
-	AND pp.patient_id = tt.patient_id 
-	ORDER BY ps.start_date DESC , concept_name(pws.concept_id , 'en')   ASC, ps.patient_state_id DESC
+	SELECT s.state_name
+	from temp_ncd_states s
+	WHERE s.patient_id = tt.patient_id 
+	ORDER BY s.start_date DESC, s.state_name ASC, s.patient_state_id DESC
 	LIMIT 1
 )
 ;
 
 UPDATE ncd_patient_table tt 
 SET tt.ncd_status_date = (
-	SELECT  ps.start_date AS ncd_status_date
-	from patient_state ps
-	INNER JOIN patient_program pp ON pp.patient_program_id =ps.patient_program_id 
-	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
-	WHERE  pp.program_id =@ncd_program_id
-	AND pp.patient_id = tt.patient_id 
-	ORDER BY ps.start_date  DESC, ps.patient_state_id DESC
+	SELECT s.start_date
+	from temp_ncd_states s
+	WHERE s.patient_id = tt.patient_id 
+	ORDER BY s.start_date DESC, s.patient_state_id DESC
 	LIMIT 1
 ) 
 ;
@@ -164,26 +189,41 @@ SELECT encounter_id FROM encounter e WHERE patient_id  IN (
 SELECT DISTINCT patient_id FROM ncd_patient_table npt)
 AND  encounter_type IN (@ncd_init_enc,@ncd_follow_enc)
 ;
+create index ncd_encounters_ei on ncd_encounters(encounter_id);
+
 -- -------------- NCD Flags ----------------------------------------------
+
+set @c_pih_903 = concept_from_mapping('PIH','903');
+set @c_pih_3720 = concept_from_mapping('PIH','3720');
+set @c_pih_6768 = concept_from_mapping('PIH','6768');
+set @c_pih_155 = concept_from_mapping('PIH','155');
+set @c_pih_3468 = concept_from_mapping('PIH','3468');
+set @c_pih_7314 = concept_from_mapping('PIH','7314');
+set @c_pih_3681 = concept_from_mapping('PIH','3681');
+set @c_pih_3682 = concept_from_mapping('PIH','3682');
+set @c_pih_7263 = concept_from_mapping('PIH','7263');
+set @c_pih_7908 = concept_from_mapping('PIH','7908');
+set @c_pih_5622 = concept_from_mapping('PIH','5622');
+set @c_pih_10529 = concept_from_mapping('PIH','10529');
 
 DROP TABLE IF EXISTS ncd_obs;
 CREATE TEMPORARY TABLE ncd_obs  AS
 			select   person_id  AS patient_id,
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','903')  THEN TRUE ELSE FALSE END) AS 'Hypertension',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','3720') THEN TRUE ELSE FALSE END) AS 'Diabetes',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','6768') THEN TRUE ELSE FALSE END) AS 'respiratory',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','155') THEN TRUE ELSE FALSE END) AS 'Epilepsy',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','3468') THEN TRUE ELSE FALSE END) AS 'Heart_failure',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','7314') THEN TRUE ELSE FALSE END) AS 'Cerebrovascular_accident',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','3681') THEN TRUE ELSE FALSE END) AS 'Renal_failure',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','3682') THEN TRUE ELSE FALSE END) AS 'Liver_failure',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','7263') THEN TRUE ELSE FALSE END) AS 'Rehabilitation',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','7908') THEN TRUE ELSE FALSE END) AS 'Sickle_cell',
-			MAX(CASE WHEN value_coded=concept_from_mapping('PIH','5622') THEN TRUE ELSE FALSE END) AS 'Other'
+			MAX(CASE WHEN value_coded=@c_pih_903  THEN TRUE ELSE FALSE END) AS 'Hypertension',
+			MAX(CASE WHEN value_coded=@c_pih_3720 THEN TRUE ELSE FALSE END) AS 'Diabetes',
+			MAX(CASE WHEN value_coded=@c_pih_6768 THEN TRUE ELSE FALSE END) AS 'respiratory',
+			MAX(CASE WHEN value_coded=@c_pih_155 THEN TRUE ELSE FALSE END) AS 'Epilepsy',
+			MAX(CASE WHEN value_coded=@c_pih_3468 THEN TRUE ELSE FALSE END) AS 'Heart_failure',
+			MAX(CASE WHEN value_coded=@c_pih_7314 THEN TRUE ELSE FALSE END) AS 'Cerebrovascular_accident',
+			MAX(CASE WHEN value_coded=@c_pih_3681 THEN TRUE ELSE FALSE END) AS 'Renal_failure',
+			MAX(CASE WHEN value_coded=@c_pih_3682 THEN TRUE ELSE FALSE END) AS 'Liver_failure',
+			MAX(CASE WHEN value_coded=@c_pih_7263 THEN TRUE ELSE FALSE END) AS 'Rehabilitation',
+			MAX(CASE WHEN value_coded=@c_pih_7908 THEN TRUE ELSE FALSE END) AS 'Sickle_cell',
+			MAX(CASE WHEN value_coded=@c_pih_5622 THEN TRUE ELSE FALSE END) AS 'Other'
 			from obs o
 			where  o.voided = 0
 		  AND o.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
-			AND o.concept_id = concept_from_mapping('PIH','10529')
+			AND o.concept_id = @c_pih_10529
 			GROUP BY person_id;
 
 CREATE INDEX ncd_obs_pid ON ncd_obs(patient_id);
@@ -216,63 +256,109 @@ tt.sickle_cell=st.Sickle_cell ,
 tt.other_ncd=st.Other
 ;
 
+-- diagnosis (PIH 3064) and NYHA (PIH 3139) obs of these patients, copied once
+set @c_pih_3064 = concept_from_mapping('PIH','3064');
+set @c_pih_3139 = concept_from_mapping('PIH','3139');
+set @c_pih_11501 = concept_from_mapping('PIH','11501');
+set @c_pih_11499 = concept_from_mapping('PIH','11499');
+drop temporary table if exists temp_ncd_dx_obs;
+create temporary table temp_ncd_dx_obs
+select o.obs_id, o.person_id, o.encounter_id, o.concept_id, o.value_coded, o.obs_datetime,
+	if(ne.encounter_id is null, 0, 1) as ncd_encounter
+from obs o
+inner join ncd_patient_table t on t.patient_id = o.person_id
+left outer join ncd_encounters ne on ne.encounter_id = o.encounter_id
+where o.voided = 0
+and o.concept_id in (@c_pih_3064, @c_pih_3139);
+create index temp_ncd_dx_obs_pc on temp_ncd_dx_obs(person_id, concept_id, obs_datetime, obs_id);
+
+-- members of the diabetes and heart failure sets, and of their member sets (as concept_in_set)
+drop temporary table if exists temp_ncd_set_members;
+create temporary table temp_ncd_set_members (concept_set int, concept_id int, primary key (concept_set, concept_id));
+insert ignore into temp_ncd_set_members(concept_set, concept_id)
+select cs.concept_set, cs.concept_id from concept_set cs where cs.concept_set in (@c_pih_11501, @c_pih_11499);
+insert ignore into temp_ncd_set_members(concept_set, concept_id)
+select cs.concept_set, cs2.concept_id from concept_set cs
+inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+where cs.concept_set in (@c_pih_11501, @c_pih_11499);
+
+set @c_pih_3071 = concept_from_mapping('PIH','3071');
+set @c_pih_3129 = concept_from_mapping('PIH','3129');
+set @c_pih_3130 = concept_from_mapping('PIH','3130');
+set @c_pih_3131 = concept_from_mapping('PIH','3131');
+set @c_pih_3135 = concept_from_mapping('PIH','3135');
+set @c_pih_3136 = concept_from_mapping('PIH','3136');
+set @c_pih_3137 = concept_from_mapping('PIH','3137');
+set @c_pih_3138 = concept_from_mapping('PIH','3138');
+set @c_pih_3307 = concept_from_mapping('PIH','3307');
+set @c_pih_4000 = concept_from_mapping('PIH','4000');
+set @c_pih_4002 = concept_from_mapping('PIH','4002');
+set @c_pih_5016 = concept_from_mapping('PIH','5016');
+set @c_pih_6691 = concept_from_mapping('PIH','6691');
+set @c_pih_6692 = concept_from_mapping('PIH','6692');
+set @c_pih_6693 = concept_from_mapping('PIH','6693');
+set @c_pih_7138 = concept_from_mapping('PIH','7138');
+set @c_pih_7497 = concept_from_mapping('PIH','7497');
+set @c_pih_7940 = concept_from_mapping('PIH','7940');
+set @c_pih_7955 = concept_from_mapping('PIH','7955');
+set @c_pih_11943 = concept_from_mapping('PIH','11943');
+set @c_pih_12227 = concept_from_mapping('PIH','12227');
+set @c_pih_12228 = concept_from_mapping('PIH','12228');
+set @c_pih_12251 = concept_from_mapping('PIH','12251');
 -- ----------------------------------------------------- Diabetes TYPE  ----------------------------------------------------------------------------------------------------
 UPDATE ncd_patient_table tt 
 SET  tt.dm_type =( 
 		SELECT 
-		CASE WHEN value_coded =concept_from_mapping ('PIH','6691') THEN 'Type-1'
-				WHEN value_coded IN (concept_from_mapping ('PIH','6692'),
-													concept_from_mapping('PIH','12228'),
-													concept_from_mapping('PIH','11943'),
-													concept_from_mapping('PIH','12227'),
-													concept_from_mapping('PIH','12251')
+		CASE WHEN value_coded =@c_pih_6691 THEN 'Type-1'
+				WHEN value_coded IN (@c_pih_6692,
+													@c_pih_12228,
+													@c_pih_11943,
+													@c_pih_12227,
+													@c_pih_12251
 													) THEN  'Type-2'
-				WHEN value_coded =concept_from_mapping('PIH','7138') THEN 'hyperglycemia without diabetes'
-				WHEN value_coded =concept_from_mapping('PIH','6693') THEN 'Gestational diabetes'
+				WHEN value_coded =@c_pih_7138 THEN 'hyperglycemia without diabetes'
+				WHEN value_coded =@c_pih_6693 THEN 'Gestational diabetes'
 		END AS 'dm_type'
-						from obs o2
-		            where o2.voided = 0
-		          AND o2.person_id =  tt.patient_id
-		           AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
-		            and o2.concept_id = concept_from_mapping('PIH','3064')  -- diagnosis question
-		                and concept_in_set(o2.value_coded, concept_from_mapping('PIH','11501'))=1 -- answer in diabetes set 
+						from temp_ncd_dx_obs o2
+		            where o2.person_id =  tt.patient_id
+		           AND o2.ncd_encounter = 1
+		            and o2.concept_id = @c_pih_3064  -- diagnosis question
+		                and o2.value_coded in (select m.concept_id from temp_ncd_set_members m where m.concept_set = @c_pih_11501) -- answer in diabetes set 
 		order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 -- --------------------------------------------------  Heart Failure TYPE ------------------------------------------------------------------------------------------------------------------
 UPDATE ncd_patient_table tt 
 SET  tt.heart_failure_category =( 
-select CASE WHEN value_coded=concept_from_mapping('PIH','5016')  THEN 'cardiomyopathy' 
-					WHEN value_coded=concept_from_mapping('PIH','7955')  THEN 'mitral valve stenosis' 
-					WHEN value_coded=concept_from_mapping('PIH','3071')  THEN 'hypertensive heart disease' 
-					WHEN value_coded=concept_from_mapping('PIH','7497') OR  
-					value_coded=concept_from_mapping('PIH','3131') THEN 'other heart valve disease/congenital heart disease ' 
-					WHEN value_coded=concept_from_mapping('PIH','4000')  THEN 'isolated right heart failure'
-					WHEN value_coded=concept_from_mapping('PIH','3307')  THEN 'pericardial effusion'
+select CASE WHEN value_coded=@c_pih_5016  THEN 'cardiomyopathy' 
+					WHEN value_coded=@c_pih_7955  THEN 'mitral valve stenosis' 
+					WHEN value_coded=@c_pih_3071  THEN 'hypertensive heart disease' 
+					WHEN value_coded=@c_pih_7497 OR  
+					value_coded=@c_pih_3131 THEN 'other heart valve disease/congenital heart disease ' 
+					WHEN value_coded=@c_pih_4000  THEN 'isolated right heart failure'
+					WHEN value_coded=@c_pih_3307  THEN 'pericardial effusion'
 					ELSE 'other' END AS 'heart_failure_category'
-				from obs o2				
+				from temp_ncd_dx_obs o2				
                -- value_coded, concept_name(value_coded,@locale) AS 'heart_failure_category'
-            where o2.voided = 0
-            AND o2.person_id =tt.patient_id 
-             AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
-            and o2.concept_id = concept_from_mapping('PIH','3064')  -- diagnosis question
-            and concept_in_set(o2.value_coded, concept_from_mapping('PIH','11499'))=1 -- answer in heart failure diagnosis set 
+            where o2.person_id =tt.patient_id 
+             AND o2.ncd_encounter = 1
+            and o2.concept_id = @c_pih_3064  -- diagnosis question
+            and o2.value_coded in (select m.concept_id from temp_ncd_set_members m where m.concept_set = @c_pih_11499) -- answer in heart failure diagnosis set 
 order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 -- ----------------------------------------------------------- NYHA ----------------------------------------------------------
 UPDATE ncd_patient_table tt 
 SET  tt.nyha_class =( 
 select 
-CASE WHEN value_coded =concept_from_mapping('PIH','3135') THEN 'NYHA Class I'
-WHEN value_coded =concept_from_mapping('PIH','3137') THEN 'NYHA Class III'
-WHEN value_coded =concept_from_mapping('PIH','3136') THEN 'NYHA Class II'
-WHEN value_coded =concept_from_mapping('PIH','3138') THEN 'NYHA Class IV'
+CASE WHEN value_coded =@c_pih_3135 THEN 'NYHA Class I'
+WHEN value_coded =@c_pih_3137 THEN 'NYHA Class III'
+WHEN value_coded =@c_pih_3136 THEN 'NYHA Class II'
+WHEN value_coded =@c_pih_3138 THEN 'NYHA Class IV'
 ELSE null
 END AS 'nyha_class'
-				from obs o2
-            where o2.voided = 0
-            AND o2.encounter_id IN (SELECT encounter_id FROM ncd_encounters )
+				from temp_ncd_dx_obs o2
+            where o2.ncd_encounter = 1
             AND o2.person_id =  tt.patient_id 
-            and o2.concept_id = concept_from_mapping('PIH','3139')  -- diagnosis question
+            and o2.concept_id = @c_pih_3139  -- diagnosis question
 order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 
@@ -291,21 +377,17 @@ WHERE tt.heart_failure=FALSE;
 SET  tt.cardiomyopathy =( 
 		select -- obs_id,value_coded ,value_text,concept_id,
 		CASE 
-		WHEN value_coded=concept_from_mapping('PIH','7940') THEN 'Ischemic cardiomyopathy'
-		WHEN value_coded =concept_from_mapping('PIH','3129') THEN 'Peripartum cardiomyopathy'
-		WHEN value_coded =concept_from_mapping('PIH','4002') THEN 'Alcoholic cardiomyopathy'
-		WHEN value_coded =concept_from_mapping('PIH','3130') THEN 'Cardiomyopathy due to HIV'
-		WHEN value_coded =concept_from_mapping('PIH','5016') THEN 'Other Cardiomyopathy'
+		WHEN value_coded=@c_pih_7940 THEN 'Ischemic cardiomyopathy'
+		WHEN value_coded =@c_pih_3129 THEN 'Peripartum cardiomyopathy'
+		WHEN value_coded =@c_pih_4002 THEN 'Alcoholic cardiomyopathy'
+		WHEN value_coded =@c_pih_3130 THEN 'Cardiomyopathy due to HIV'
+		WHEN value_coded =@c_pih_5016 THEN 'Other Cardiomyopathy'
 		ELSE  concept_name(value_coded,@locale) 
 		END AS cardiomyopathy
-						from obs o2
-		            where o2.voided = 0
-		            AND o2.person_id = tt.patient_id 
-		            and o2.concept_id = concept_from_mapping('PIH','3064') 
-		            AND value_coded IN (
-		            concept_from_mapping('PIH','7940'), concept_from_mapping('PIH','3129') , concept_from_mapping('PIH','4002') , concept_from_mapping('PIH','3130') ,
-		            concept_from_mapping('PIH','5016') 
-		            )
+						from temp_ncd_dx_obs o2
+		            where o2.person_id = tt.patient_id 
+		            and o2.concept_id = @c_pih_3064 
+		            AND value_coded IN (@c_pih_7940, @c_pih_3129, @c_pih_4002, @c_pih_3130, @c_pih_5016)
 		            ORDER BY person_id,encounter_id DESC, o2.obs_id DESC
 		            LIMIT 1 
            );
