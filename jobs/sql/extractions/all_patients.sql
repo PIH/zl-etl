@@ -73,9 +73,11 @@ insert into temp_pt_name_address (patient_id, person_name_id, person_address_id)
 select pt.patient_id,
       (select n2.person_name_id from person_name n2
        where n2.person_id = pt.patient_id
+         and n2.voided = 0
        order by n2.preferred desc, n2.date_created desc, n2.person_name_id desc limit 1),
       (select a2.person_address_id from person_address a2
        where a2.person_id = pt.patient_id
+         and a2.voided = 0
        order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1)
 from patient pt
 where pt.voided = 0;
@@ -214,22 +216,33 @@ from (select pa2.person_id, max(pa2.person_attribute_id) as person_attribute_id
 inner join person_attribute pa on pa.person_attribute_id = m.person_attribute_id
 inner join location l on l.location_id = pa.value;
 
--- registration obs, one row per registration encounter
+-- registration obs, one row per registration encounter; civil status and occupation from the latest
+-- entered obs of each (highest obs_id)
 drop temporary table if exists temp_obs_collated;
 create temporary table temp_obs_collated
 (encounter_id               int(11) primary key,
+ civil_status_obs_id        int(11),
+ occupation_obs_id          int(11),
  civil_status               varchar(255),
  occupation                 varchar(255),
  last_modified_obs_datetime datetime);
-insert into temp_obs_collated
+insert into temp_obs_collated (encounter_id, civil_status_obs_id, occupation_obs_id, last_modified_obs_datetime)
 select o.encounter_id,
-       max(case when o.concept_id = @civilStatus then concept_name(o.value_coded, @locale) end),
-       max(case when o.concept_id = @occupation  then concept_name(o.value_coded, @locale) end),
+       max(case when o.concept_id = @civilStatus then o.obs_id end),
+       max(case when o.concept_id = @occupation  then o.obs_id end),
        max(o.date_created)
 from temp_patients t
 inner join obs o on o.encounter_id = t.registration_encounter_id
 where o.voided = 0
 group by o.encounter_id;
+
+update temp_obs_collated c
+inner join obs o on o.obs_id = c.civil_status_obs_id
+set c.civil_status = concept_name(o.value_coded, @locale);
+
+update temp_obs_collated c
+inner join obs o on o.obs_id = c.occupation_obs_id
+set c.occupation = concept_name(o.value_coded, @locale);
 
 -- ---------------------------------------------------------------
 -- 3. Fill in everything else in ONE update pass
