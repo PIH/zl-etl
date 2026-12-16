@@ -149,8 +149,42 @@ DROP TEMPORARY TABLE IF EXISTS temp_hiv_test_ids;
 CREATE TEMPORARY TABLE temp_hiv_test_ids (person_id int primary key, emr_id varchar(50), hivemr_v1_id varchar(50));
 insert into temp_hiv_test_ids (person_id)
 select distinct person_id from hiv_tests_final;
-update temp_hiv_test_ids set emr_id = ZLEMR(person_id),
-                             hivemr_v1_id = patient_identifier(person_id, '139766e8-15f5-102d-96e4-000c29c2a5d7');
+
+-- zlemr() and patient_identifier() inlined: the persons' ZL EMR and HIV EMR v1 ids copied once, picked per person
+DROP TEMPORARY TABLE IF EXISTS temp_hiv_test_identifiers;
+CREATE TEMPORARY TABLE temp_hiv_test_identifiers
+(patient_id            int,
+ id_kind               char(3),
+ preferred             tinyint,
+ date_created          datetime,
+ patient_identifier_id int,
+ identifier            varchar(50),
+ INDEX temp_hiv_test_identifiers_p (patient_id, id_kind, preferred, date_created, patient_identifier_id));
+insert into temp_hiv_test_identifiers (patient_id, id_kind, preferred, date_created, patient_identifier_id, identifier)
+select i.patient_id, 'emr', i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+from patient_identifier i
+inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
+inner join temp_hiv_test_ids x on x.person_id = i.patient_id
+where (it.name = 'ZL EMR ID' or it.uuid = 'ZL EMR ID')
+  and i.voided = 0;
+insert into temp_hiv_test_identifiers (patient_id, id_kind, preferred, date_created, patient_identifier_id, identifier)
+select i.patient_id, 'hiv', i.preferred, i.date_created, i.patient_identifier_id, i.identifier
+from patient_identifier i
+inner join patient_identifier_type it on it.patient_identifier_type_id = i.identifier_type
+inner join temp_hiv_test_ids x on x.person_id = i.patient_id
+where (it.name = '139766e8-15f5-102d-96e4-000c29c2a5d7' or it.uuid = '139766e8-15f5-102d-96e4-000c29c2a5d7')
+  and i.voided = 0;
+
+update temp_hiv_test_ids x
+set x.emr_id =
+      (select i.identifier from temp_hiv_test_identifiers i
+        where i.patient_id = x.person_id and i.id_kind = 'emr'
+        order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_hiv_test_ids x
+set x.hivemr_v1_id =
+      (select i.identifier from temp_hiv_test_identifiers i
+        where i.patient_id = x.person_id and i.id_kind = 'hiv'
+        order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 create index hiv_tests_final_pi on hiv_tests_final(person_id);
 create index hiv_tests_final_ei on hiv_tests_final(encounter_id);
