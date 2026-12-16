@@ -165,51 +165,6 @@ SET @hiv_known_before_current_pregnancy_concept_id = CONCEPT_FROM_MAPPING('PIH',
 UPDATE temp_pmtct_pregnancy t SET hiv_known_before_current_pregnancy_latest_obs = LATESTOBS(t.patient_id, @hiv_known_before_current_pregnancy_concept_id, t.start_date);
 UPDATE temp_pmtct_pregnancy t SET hiv_known_before_current_pregnancy = VALUE_CODED_AS_BOOLEAN(hiv_known_before_current_pregnancy_latest_obs);
 
-/*
-## indexes
-## This is based on the date when the pregnancy per woman is reported
--- index asc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_asc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_asc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date ASC
-        ) index_ascending );
-
--- index desc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_desc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_desc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date DESC
-        ) index_descending );
-
-UPDATE temp_pmtct_pregnancy t SET index_asc = (SELECT index_asc FROM temp_pmtct_pregnancy_index_asc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-UPDATE temp_pmtct_pregnancy t SET index_desc = (SELECT index_desc FROM temp_pmtct_pregnancy_index_desc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-*/
-
 ## final query
 SELECT 
     zlemr,
