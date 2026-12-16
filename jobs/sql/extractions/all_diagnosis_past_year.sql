@@ -52,6 +52,7 @@ CREATE TEMPORARY TABLE temp_diagnoses
  retrospective            boolean
  );
 
+set @c_pih_3064 = concept_from_mapping('PIH','3064');
 -- insert diagnoses obs groups for coded dxs
 insert into temp_diagnoses (
 patient_id,
@@ -73,7 +74,7 @@ o.date_created,
 o.value_coded, 
 1 
 from obs o 
-where concept_id = concept_from_mapping('PIH','3064')
+where concept_id = @c_pih_3064
 AND o.voided = 0
 AND (date(o.obs_datetime) >=DATE_SUB(DATE_ADD(LAST_DAY(NOW() ), INTERVAL 1 DAY), INTERVAL 13 MONTH))
 AND (date(o.obs_datetime) <=date(NOW()))
@@ -89,7 +90,7 @@ DROP TEMPORARY TABLE IF EXISTS temp_obs;
 create temporary table temp_obs 
 select o.obs_id, o.voided ,o.obs_group_id , o.encounter_id, o.person_id, o.concept_id, o.value_coded, o.value_numeric, o.value_text,o.value_datetime, o.value_coded_name_id ,o.comments 
 from obs o
-inner join temp_diagnoses t on (t.obs_group_id = o.obs_group_id or t.obs_id = o.obs_id)
+inner join temp_diagnoses t on t.obs_group_id = o.obs_group_id
 where o.voided = 0;
 
 create index temp_obs_concept_id on temp_obs(concept_id);
@@ -148,17 +149,27 @@ create index temp_dx_patient_dc on temp_dx_concept(diagnosis_concept);
 update temp_dx_concept set icd10_code = retrieveICD10(diagnosis_concept);
     
 select concept_id into @non_diagnoses from concept where uuid = 'a2d2124b-fc2e-4aa2-ac87-792d4205dd8d';    
-update temp_dx_concept set notifiable = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','8612'));
-update temp_dx_concept set santeFamn = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7957'));
-update temp_dx_concept set urgent = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7679'));
-update temp_dx_concept set psychological = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7942'));
-update temp_dx_concept set pediatric = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7933'));
-update temp_dx_concept set outpatient = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7936'));
-update temp_dx_concept set ncd = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7935'));
+set @c_pih_8612 = concept_from_mapping('PIH','8612');
+set @c_pih_7957 = concept_from_mapping('PIH','7957');
+set @c_pih_7679 = concept_from_mapping('PIH','7679');
+set @c_pih_7942 = concept_from_mapping('PIH','7942');
+set @c_pih_7933 = concept_from_mapping('PIH','7933');
+set @c_pih_7936 = concept_from_mapping('PIH','7936');
+set @c_pih_7935 = concept_from_mapping('PIH','7935');
+set @c_pih_7934 = concept_from_mapping('PIH','7934');
+set @c_pih_7677 = concept_from_mapping('PIH','7677');
+set @c_pih_8934 = concept_from_mapping('PIH','8934');
+update temp_dx_concept set notifiable = concept_in_set(diagnosis_concept, @c_pih_8612);
+update temp_dx_concept set santeFamn = concept_in_set(diagnosis_concept, @c_pih_7957);
+update temp_dx_concept set urgent = concept_in_set(diagnosis_concept, @c_pih_7679);
+update temp_dx_concept set psychological = concept_in_set(diagnosis_concept, @c_pih_7942);
+update temp_dx_concept set pediatric = concept_in_set(diagnosis_concept, @c_pih_7933);
+update temp_dx_concept set outpatient = concept_in_set(diagnosis_concept, @c_pih_7936);
+update temp_dx_concept set ncd = concept_in_set(diagnosis_concept, @c_pih_7935);
 update temp_dx_concept set non_diagnosis = concept_in_set(diagnosis_concept, @non_diagnoses);
-update temp_dx_concept set ed = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7934'));
-update temp_dx_concept set age_restricted = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','7677'));
-update temp_dx_concept set oncology = concept_in_set(diagnosis_concept, concept_from_mapping('PIH','8934'));
+update temp_dx_concept set ed = concept_in_set(diagnosis_concept, @c_pih_7934);
+update temp_dx_concept set age_restricted = concept_in_set(diagnosis_concept, @c_pih_7677);
+update temp_dx_concept set oncology = concept_in_set(diagnosis_concept, @c_pih_8934);
 
 update temp_diagnoses d
 inner join temp_dx_concept dc on dc.diagnosis_concept = d.diagnosis_concept
@@ -176,6 +187,7 @@ set d.icd10_code = dc.icd10_code,
 	d.oncology = dc.oncology;
 
 -- non coded dxs
+set @c_pih_diagnosis_or_problem_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
 insert into temp_diagnoses (
 patient_id,
 encounter_id,
@@ -194,7 +206,7 @@ o.date_created,
 o.value_text,
 0
 from obs o 
-where concept_id = concept_from_mapping('PIH','Diagnosis or problem, non-coded')
+where concept_id = @c_pih_diagnosis_or_problem_non_coded
 AND o.voided = 0
 AND (date(o.obs_datetime) >=DATE_SUB(DATE_ADD(LAST_DAY(NOW() ), INTERVAL 1 DAY), INTERVAL 13 MONTH))
 AND (date(o.obs_datetime) <=date(NOW()))
@@ -225,22 +237,46 @@ select distinct patient_id from temp_diagnoses;
 
 create index temp_dx_patient_pi on temp_dx_patient(patient_id);
 
-update temp_dx_patient set patient_primary_id = patient_identifier(patient_id, metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType'));
+set @primary_emr_id_type = metadata_uuid('org.openmrs.module.emrapi', 'emr.primaryIdentifierType');
+update temp_dx_patient set patient_primary_id = patient_identifier(patient_id, @primary_emr_id_type);
 update temp_dx_patient set dossierid = dosid(patient_id);
-update temp_dx_patient set loc_registered = loc_registered(patient_id);
+
+-- location of each patient's first registration encounter (as loc_registered()), in one grouped pass
+set @et_registration = encounter_type('873f968a-73a8-4f9c-ac78-9f4778b751b6');
+update temp_dx_patient t
+inner join (select e.patient_id, min(e.encounter_id) as encounter_id
+            from encounter e
+            where e.encounter_type = @et_registration
+            and e.voided = 0
+            group by e.patient_id) r on r.patient_id = t.patient_id
+inner join encounter e on e.encounter_id = r.encounter_id
+inner join location l on l.location_id = e.location_id
+set t.loc_registered = l.name;
+
 update temp_dx_patient set unknown_patient = unknown_patient(patient_id);
-update temp_dx_patient set gender = gender(patient_id);
+
+update temp_dx_patient t
+inner join person p on p.person_id = t.patient_id and p.voided = 0
+set t.gender = p.gender;
 
 update temp_dx_patient t
 inner join person p on p.person_id  = t.patient_id
 set t.birthdate = p.birthdate,
 	t.birthdate_estimated = t.birthdate_estimated;
 
-update temp_dx_patient t
-inner join person_address a on a.person_address_id =
+-- each patient's address, picked once per patient (P4)
+drop temporary table if exists temp_dx_address;
+create temporary table temp_dx_address (patient_id int, person_address_id int, index (patient_id));
+insert into temp_dx_address (patient_id, person_address_id)
+select t.patient_id,
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
 	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
+from temp_dx_patient t;
+
+update temp_dx_patient t
+inner join temp_dx_address da on da.patient_id = t.patient_id
+inner join person_address a on a.person_address_id = da.person_address_id
 set 	t.department = a.state_province,
 	t.commune = a.city_village,
 	t.section = a.address3,
@@ -308,11 +344,52 @@ update temp_dx_encounter t
 inner join locations ls on ls.location_id = t.encounter_location_id
 set t.encounter_location = ls.location_name,
     t.site = ls.site;
-update temp_dx_encounter set entered_by = person_name_of_user(entered_by_user_id);
-update temp_dx_encounter set encounter_type = encounter_type_name_from_id(encounter_type_id);
+-- user entered: once per user
+drop temporary table if exists temp_dx_users;
+create temporary table temp_dx_users (user_id int primary key, user_name varchar(255));
+insert into temp_dx_users (user_id)
+select distinct entered_by_user_id from temp_dx_encounter where entered_by_user_id is not null;
+update temp_dx_users set user_name = person_name_of_user(user_id);
 
-update temp_dx_encounter set provider = provider(encounter_id);
-update temp_dx_encounter set age_at_encounter = age_at_enc(patient_id, encounter_id);
+create index temp_dx_encounter_ui on temp_dx_encounter(entered_by_user_id);
+update temp_dx_encounter t
+inner join temp_dx_users u on u.user_id = t.entered_by_user_id
+set t.entered_by = u.user_name;
+
+update temp_dx_encounter t
+inner join encounter_type et on et.encounter_type_id = t.encounter_type_id
+set t.encounter_type = et.name;
+
+-- provider: as provider(), the first non-voided encounter_provider (by id) whose provider has a name
+drop temporary table if exists temp_dx_provider;
+create temporary table temp_dx_provider (encounter_id int primary key, encounter_provider_id int, provider_name varchar(255));
+insert into temp_dx_provider (encounter_id, encounter_provider_id)
+select ep.encounter_id, min(ep.encounter_provider_id)
+from encounter_provider ep
+inner join temp_dx_encounter t on t.encounter_id = ep.encounter_id
+inner join provider pv on pv.provider_id = ep.provider_id
+where ep.voided = 0
+and exists (select 1 from person_name pn where pn.person_id = pv.person_id and pn.voided = 0)
+group by ep.encounter_id;
+
+update temp_dx_provider p
+inner join encounter_provider ep on ep.encounter_provider_id = p.encounter_provider_id
+inner join provider pv on pv.provider_id = ep.provider_id
+inner join (select person_id, min(person_name_id) as person_name_id from person_name
+            where voided = 0 and person_id in (select person_id from provider)
+            group by person_id) n on n.person_id = pv.person_id
+inner join person_name pn on pn.person_name_id = n.person_name_id
+set p.provider_name = concat(pn.given_name, ' ', pn.family_name);
+
+update temp_dx_encounter t
+inner join temp_dx_provider p on p.encounter_id = t.encounter_id
+set t.provider = p.provider_name;
+
+-- age at encounter, as age_at_enc()
+update temp_dx_encounter t
+inner join encounter e on e.encounter_id = t.encounter_id
+inner join person p on p.person_id = e.patient_id
+set t.age_at_encounter = TIMESTAMPDIFF(YEAR, p.birthdate, e.encounter_datetime);
 
 update temp_diagnoses t
 inner join temp_dx_encounter e on e.encounter_id = t.encounter_id
