@@ -1095,35 +1095,35 @@ SET t.implant_date = o.value_datetime;
 ## Suspected STD
 # Chlamydia
 UPDATE temp_obgyn_visit t SET chlamydia = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '120733'));
+= CONCEPT_FROM_MAPPING('CIEL', '120733') LIMIT 1);
 
 # Gonorrhea
 UPDATE temp_obgyn_visit t SET gonorrhea = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117767'));
+= CONCEPT_FROM_MAPPING('CIEL', '117767') LIMIT 1);
 
 # Genital herpes
 UPDATE temp_obgyn_visit t SET genital_herpes = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117829'));
+= CONCEPT_FROM_MAPPING('CIEL', '117829') LIMIT 1);
 
 # Hepatitis B
 UPDATE temp_obgyn_visit t SET hep_b = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '111759'));
+= CONCEPT_FROM_MAPPING('CIEL', '111759') LIMIT 1);
 
 # Human papillomavirus
 UPDATE temp_obgyn_visit t SET hpv = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '1213'));
+= CONCEPT_FROM_MAPPING('CIEL', '1213') LIMIT 1);
 
 # Trichomoniasis
 UPDATE temp_obgyn_visit t SET trichomoniasis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117146'));
+= CONCEPT_FROM_MAPPING('CIEL', '117146') LIMIT 1);
 
 # Bacterial vaginosis
 UPDATE temp_obgyn_visit t SET bacterial_vaginosis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '148002'));
+= CONCEPT_FROM_MAPPING('CIEL', '148002') LIMIT 1);
 
 # STI treatment
 UPDATE temp_obgyn_visit t SET sti_treatment = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '160742') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '167125'));
+= CONCEPT_FROM_MAPPING('CIEL', '167125') LIMIT 1);
 
 # Syphilis treatment status
 set @completed = concept_from_mapping('PIH','1267');
