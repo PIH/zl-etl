@@ -68,7 +68,7 @@ from (select person_id as patient_id from obs
       where concept_id = @dispensing_construct and voided = 0
       union
       select patient_id from medication_dispense
-      where status = @complete_status) p;
+      where status = @complete_status and voided = 0) p;
 
 -- old form: provider, once per encounter
 drop temporary table if exists temp_encounter;
@@ -124,7 +124,7 @@ create temporary table temp_md_dose_units
 insert into temp_md_dose_units
 select u.concept_id, concept_name(u.concept_id, @locale)
 from (select distinct dose_units as concept_id from medication_dispense
-      where status = @complete_status and dose_units is not null) u;
+      where status = @complete_status and voided = 0 and dose_units is not null) u;
 
 drop temporary table if exists temp_md_qty_units;
 create temporary table temp_md_qty_units
@@ -133,7 +133,7 @@ create temporary table temp_md_qty_units
 insert into temp_md_qty_units
 select u.concept_id, concept_name(u.concept_id, @locale)
 from (select distinct quantity_units as concept_id from medication_dispense
-      where status = @complete_status and quantity_units is not null) u;
+      where status = @complete_status and voided = 0 and quantity_units is not null) u;
 
 drop temporary table if exists temp_md_frequency;
 create temporary table temp_md_frequency
@@ -287,6 +287,7 @@ left join visit v                   on v.visit_id      = e.visit_id
 left join locations vl              on vl.location_id  = v.location_id
 left join temp_drug_ids dr          on dr.drug_id      = md.drug_id
 where md.status = @complete_status
+  and md.voided = 0
 order by md.medication_dispense_id;
 
 -- ---------------------------------------------------------------
