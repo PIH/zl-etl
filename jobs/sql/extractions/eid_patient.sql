@@ -95,13 +95,20 @@ update temp_patient t
 SET telephone_number = phone_number(patient_id);
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
-update temp_patient t
-inner join (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
+-- The attribute values are copied first so that the location join only ever compares health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_eid_health_center;
+create temporary table temp_eid_health_center (person_id int primary key, value varchar(255))
+select pa.person_id, pa.value
+from (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
     where voided = 0
     and person_attribute_type_id = @healthCenterAttr
-    group by person_id) lpa on lpa.person_id = t.patient_id -- the latest attribute (P10)
-inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id
-inner join location l on l.location_id = pa.value
+    group by person_id) lpa -- the latest attribute (P10)
+inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id;
+
+update temp_patient t
+inner join temp_eid_health_center h on h.person_id = t.patient_id
+inner join location l on l.location_id = h.value
 set t.health_center = l.name,
     t.site = l.name;
 
