@@ -48,6 +48,8 @@ SELECT patient_id, patient_program_id, location_id, date_enrolled, date_complete
     FROM patient_program
     WHERE voided=0
     AND program_id = (SELECT program_id FROM program WHERE uuid='e1b2f0b5-6d56-4500-8523-0ba71e75d897');
+CREATE INDEX temp_ovc_patient_program_ppi ON temp_ovc_patient_program(patient_program_id);
+CREATE INDEX temp_ovc_patient_program_pi ON temp_ovc_patient_program(patient_id);
 
 ## Delete test patients
 DELETE FROM temp_ovc_patient_program WHERE
@@ -93,14 +95,22 @@ CREATE TEMPORARY TABLE ovc_encounters
 
 INSERT INTO ovc_encounters (person_id, encounter_id, encounter_date, date_entered, user_entered)
 (
-SELECT person_id, o.encounter_id, DATE(encounter_datetime), e.date_created, username(e.creator)
-FROM obs o INNER JOIN encounter e ON patient_id = person_id AND o.encounter_id = e.encounter_id AND encounter_type IN (@ovc_initial_encounter_type, @ovc_followup_encounter_type) AND o.voided = 0
-AND e.voided = 0 GROUP BY encounter_id
+SELECT o.person_id, o.encounter_id, DATE(e.encounter_datetime), e.date_created, IFNULL(u.username, u.system_id)
+FROM obs o INNER JOIN encounter e ON e.patient_id = o.person_id AND o.encounter_id = e.encounter_id AND e.encounter_type IN (@ovc_initial_encounter_type, @ovc_followup_encounter_type) AND o.voided = 0
+LEFT OUTER JOIN users u ON u.user_id = e.creator
+WHERE e.voided = 0 GROUP BY o.encounter_id
 );
+CREATE INDEX ovc_encounters_ei ON ovc_encounters(encounter_id);
 
 # services
-UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY o.obs_id) FROM obs o WHERE
-ovc.encounter_id = o.encounter_id AND o. concept_id = CONCEPT_FROM_MAPPING('PIH', 'Service or program') AND o.voided = 0);
+SET @c_pih_service_or_program = CONCEPT_FROM_MAPPING('PIH', 'Service or program');
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_services;
+CREATE TEMPORARY TABLE temp_ovc_services (encounter_id INT PRIMARY KEY, services TEXT)
+SELECT o.encounter_id, GROUP_CONCAT(CONCEPT_NAME(o.value_coded, 'en') ORDER BY o.obs_id) services
+FROM obs o INNER JOIN ovc_encounters ovc ON ovc.encounter_id = o.encounter_id
+WHERE o.concept_id = @c_pih_service_or_program AND o.voided = 0
+GROUP BY o.encounter_id;
+UPDATE ovc_encounters ovc INNER JOIN temp_ovc_services s ON s.encounter_id = ovc.encounter_id SET ovc.services = s.services;
 
 # each question's latest entered obs in the encounter (highest obs_id), so the UPDATEs below match one row (P10)
 SET @other_services = CONCEPT_FROM_MAPPING('PIH', 'Service or program non-coded');
@@ -158,6 +168,7 @@ INNER JOIN temp_ovc_patient_program tp ON tp.patient_program_id = ep.patient_pro
 SET e.patient_program_id = tp.patient_program_id,
 	e.ovc_program_enrollment_date = tp.date_enrolled,
     e.location_id = tp.location_id;
+CREATE INDEX ovc_encounters_ppi ON ovc_encounters(patient_program_id);
 
 ###### program status
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_status;
@@ -194,6 +205,8 @@ CREATE TEMPORARY TABLE temp_ovc_program_status
 
 INSERT INTO temp_ovc_program_status (patient_program_id, state, patient_state_id, program_status_start_date, program_status_end_date)
 SELECT patient_program_id, state, patient_state_id, start_date, end_date FROM patient_state WHERE patient_program_id IN (SELECT patient_program_id FROM temp_ovc_patient_program) AND voided = 0;
+CREATE INDEX temp_ovc_program_status_ppi ON temp_ovc_program_status(patient_program_id);
+CREATE INDEX temp_ovc_program_status_psi ON temp_ovc_program_status(patient_state_id);
 
 # patient_id
 UPDATE temp_ovc_program_status top INNER JOIN patient_program pp ON pp.patient_program_id = top.patient_program_id
@@ -239,6 +252,7 @@ select
     index_asc_enrollment,
     index_desc_enrollment
 from temp_ovc_patient_program where patient_program_id not in (select patient_program_id from temp_ovc_program_status);
+CREATE INDEX temp_program_no_statuses_ppi ON temp_program_no_statuses(patient_program_id);
 
 drop temporary table if exists stage_temp_program_no_statuses;
 create temporary table stage_temp_program_no_statuses
@@ -268,6 +282,7 @@ SELECT
            AND (c.date_enrolled < IFNULL(p.date_enrolled, DATE('1000-01-01'))
                 OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id < p.patient_program_id))) + 1 AS index_asc
 FROM temp_ovc_patient_program p;
+CREATE INDEX temp_ovc_program_index_asc_ppi ON temp_ovc_program_index_asc(patient_program_id);
 
 ## descending
 DROP TEMPORARY TABLE IF EXISTS temp_ovc_program_index_desc;
@@ -282,6 +297,7 @@ SELECT
            AND (c.date_enrolled > IFNULL(p.date_enrolled, DATE('1000-01-01'))
                 OR (c.date_enrolled = IFNULL(p.date_enrolled, DATE('1000-01-01')) AND c.patient_program_id > p.patient_program_id))) + 1 AS index_desc
 FROM temp_ovc_patient_program p;
+CREATE INDEX temp_ovc_program_index_desc_ppi ON temp_ovc_program_index_desc(patient_program_id);
 
 ## adding the above indexes into the ovc_encounters table
 UPDATE ovc_encounters o INNER JOIN temp_ovc_program_index_asc top ON o.patient_program_id = top.patient_program_id
@@ -467,11 +483,17 @@ select * from temp_ovc_program_status
 union all
 select * from temp_program_no_statuses_encounters;
 
+# emr_id, once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_emrids;
+CREATE TEMPORARY TABLE temp_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_emrids(patient_id) SELECT DISTINCT person_id FROM temp_ovc_program_status_encounters WHERE person_id IS NOT NULL;
+UPDATE temp_emrids SET emr_id = ZLEMR(patient_id);
+
 ###### Final query #######
 SELECT
-	ZLEMR(person_id),
+	i.emr_id AS `ZLEMR(person_id)`,
 	patient_program_id,
-	LOCATION_NAME(location_id),
+	l.name AS `LOCATION_NAME(location_id)`,
 	concat(@partition,'-',encounter_id),
 	encounter_date,
     date_entered,
@@ -492,4 +514,7 @@ SELECT
 	index_desc_program_status,
 	index_asc_enrollment,
 	index_desc_enrollment
- FROM temp_ovc_program_status_encounters ORDER BY person_id, patient_program_id, state, encounter_date;
+ FROM temp_ovc_program_status_encounters t
+ LEFT OUTER JOIN temp_emrids i ON i.patient_id = t.person_id
+ LEFT OUTER JOIN location l ON l.location_id = t.location_id
+ ORDER BY person_id, patient_program_id, state, encounter_date;
