@@ -144,7 +144,7 @@ update  temp_soc tv
 set television = obs_value_coded_as_boolean(encounter_id, 'CIEL','159746');
 
 update  temp_soc tv 
-set fridge = obs_value_coded_as_boolean(encounter_id, 'PIH','13736');
+set fridge = obs_value_coded_as_boolean(encounter_id, 'CIEL','159745');
 
 update  temp_soc tv 
 set bank_account = obs_value_coded_as_boolean(encounter_id, 'PIH','11936');
