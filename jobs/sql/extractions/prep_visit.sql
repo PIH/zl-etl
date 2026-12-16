@@ -151,16 +151,32 @@ prep_code    VARCHAR(50)
 INSERT INTO temp_prep_identifiers (patient_id)
 SELECT DISTINCT patient_id FROM temp_prep_visit;
 
-UPDATE temp_prep_identifiers
-SET emr_id = patient_identifier(patient_id, @emr_identifier_type),
-	prep_code = patient_identifier(patient_id, @prep_identifier_type);
+-- picked as patient_identifier() does
+DROP TEMPORARY TABLE IF EXISTS temp_prep_identifier_rows;
+CREATE TEMPORARY TABLE temp_prep_identifier_rows (patient_id INT, type_name VARCHAR(50), type_uuid CHAR(38), identifier VARCHAR(50), preferred TINYINT,
+  date_created DATETIME, patient_identifier_id INT, INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, pit.name AS type_name, pit.uuid AS type_uuid, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_prep_identifiers t ON t.patient_id = i.patient_id
+WHERE i.voided = 0
+AND (pit.name IN (@emr_identifier_type, @prep_identifier_type) OR pit.uuid IN (@emr_identifier_type, @prep_identifier_type));
+
+UPDATE temp_prep_identifiers t
+SET emr_id = (SELECT i.identifier FROM temp_prep_identifier_rows i WHERE i.patient_id = t.patient_id
+              AND (i.type_name = @emr_identifier_type OR i.type_uuid = @emr_identifier_type)
+              ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
+UPDATE temp_prep_identifiers t
+SET prep_code = (SELECT i.identifier FROM temp_prep_identifier_rows i WHERE i.patient_id = t.patient_id
+                 AND (i.type_name = @prep_identifier_type OR i.type_uuid = @prep_identifier_type)
+                 ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit t
 INNER JOIN temp_prep_identifiers i ON i.patient_id = t.patient_id
 SET t.emr_id = i.emr_id,
 	t.prep_code = i.prep_code;
 
--- users (function runs once per user)
+-- users: name picked as person_name_of_user() does
 DROP TEMPORARY TABLE IF EXISTS temp_prep_users;
 CREATE TEMPORARY TABLE temp_prep_users
 (
@@ -169,7 +185,19 @@ user_name  VARCHAR(255)
 );
 INSERT INTO temp_prep_users (user_id)
 SELECT DISTINCT creator FROM temp_prep_visit;
-UPDATE temp_prep_users SET user_name = person_name_of_user(user_id);
+
+DROP TEMPORARY TABLE IF EXISTS temp_prep_user_names;
+CREATE TEMPORARY TABLE temp_prep_user_names (user_id INT, person_name_id INT, name TEXT, preferred TINYINT, date_created DATETIME,
+  INDEX (user_id, preferred, date_created, person_name_id))
+SELECT u.user_id, pn.person_name_id, CONCAT(pn.given_name, ' ', pn.family_name) AS name, pn.preferred, pn.date_created
+FROM person_name pn
+INNER JOIN users u ON u.person_id = pn.person_id
+INNER JOIN temp_prep_users tu ON tu.user_id = u.user_id
+WHERE pn.voided = 0;
+
+UPDATE temp_prep_users t
+SET user_name = (SELECT n.name FROM temp_prep_user_names n WHERE n.user_id = t.user_id
+                 ORDER BY n.preferred DESC, n.date_created DESC, n.person_name_id DESC LIMIT 1);
 
 UPDATE temp_prep_visit t
 INNER JOIN temp_prep_users u ON u.user_id = t.creator
@@ -609,10 +637,11 @@ drugs_discontinued       TEXT
 );
 INSERT INTO temp_prep_orders (encounter_id, drugs_prescribed, drugs_discontinued)
 SELECT o.encounter_id,
-	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action <> 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY CASE WHEN o.order_action <> 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END SEPARATOR ' | '),
-	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action = 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END ORDER BY CASE WHEN o.order_action = 'DISCONTINUE' THEN drugName(d.drug_inventory_id) END SEPARATOR ' | ')
+	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action <> 'DISCONTINUE' THEN dr.name END ORDER BY CASE WHEN o.order_action <> 'DISCONTINUE' THEN dr.name END SEPARATOR ' | '),
+	GROUP_CONCAT(DISTINCT CASE WHEN o.order_action = 'DISCONTINUE' THEN dr.name END ORDER BY CASE WHEN o.order_action = 'DISCONTINUE' THEN dr.name END SEPARATOR ' | ')
 FROM orders o
 INNER JOIN drug_order d ON d.order_id = o.order_id
+LEFT OUTER JOIN drug dr ON dr.drug_id = d.drug_inventory_id
 INNER JOIN temp_prep_visit t ON t.encounter_id = o.encounter_id
 WHERE o.voided = 0
 GROUP BY o.encounter_id;

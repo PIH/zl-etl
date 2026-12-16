@@ -46,7 +46,19 @@ create index temp_pmtct_visit_vi on temp_pmtct_visit(visit_id);
 DROP TEMPORARY TABLE IF EXISTS temp_pmtct_visit_emrid;
 CREATE TEMPORARY TABLE temp_pmtct_visit_emrid (patient_id INT PRIMARY KEY, emr_id VARCHAR(25));
 INSERT INTO temp_pmtct_visit_emrid (patient_id) SELECT DISTINCT patient_id FROM temp_pmtct_visit;
-UPDATE temp_pmtct_visit_emrid SET emr_id = ZLEMR(patient_id);
+-- picked as zlemr() does
+DROP TEMPORARY TABLE IF EXISTS temp_pmtct_visit_ids;
+CREATE TEMPORARY TABLE temp_pmtct_visit_ids (patient_id INT, identifier VARCHAR(50), preferred TINYINT, date_created DATETIME, patient_identifier_id INT,
+  INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_pmtct_visit_emrid t ON t.patient_id = i.patient_id
+WHERE (pit.name = 'ZL EMR ID' OR pit.uuid = 'ZL EMR ID')
+AND i.voided = 0;
+UPDATE temp_pmtct_visit_emrid t
+SET emr_id = (SELECT i.identifier FROM temp_pmtct_visit_ids i WHERE i.patient_id = t.patient_id
+             ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 UPDATE temp_pmtct_visit t
 INNER JOIN temp_pmtct_visit_emrid i ON i.patient_id = t.patient_id

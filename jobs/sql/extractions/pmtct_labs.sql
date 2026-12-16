@@ -123,7 +123,19 @@ order by patient_id asc, test_date desc, obs_id desc;
 drop temporary table if exists temp_labs_emrid;
 create temporary table temp_labs_emrid (patient_id int primary key, emr_id varchar(255));
 insert into temp_labs_emrid (patient_id) select distinct patient_id from temp_labs_2;
-update temp_labs_emrid set emr_id = zlemr(patient_id);
+-- picked as zlemr() does
+DROP TEMPORARY TABLE IF EXISTS temp_labs_ids;
+CREATE TEMPORARY TABLE temp_labs_ids (patient_id INT, identifier VARCHAR(50), preferred TINYINT, date_created DATETIME, patient_identifier_id INT,
+  INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_labs_emrid t ON t.patient_id = i.patient_id
+WHERE (pit.name = 'ZL EMR ID' OR pit.uuid = 'ZL EMR ID')
+AND i.voided = 0;
+UPDATE temp_labs_emrid t
+SET emr_id = (SELECT i.identifier FROM temp_labs_ids i WHERE i.patient_id = t.patient_id
+             ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 -- final output
 select 

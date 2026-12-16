@@ -63,7 +63,19 @@ CREATE INDEX temp_pmtct_pregnancy_pi ON temp_pmtct_pregnancy(patient_id);
 DROP TEMPORARY TABLE IF EXISTS temp_pmtct_preg_patient;
 CREATE TEMPORARY TABLE temp_pmtct_preg_patient (patient_id INT PRIMARY KEY, zlemr VARCHAR(25));
 INSERT INTO temp_pmtct_preg_patient (patient_id) SELECT DISTINCT patient_id FROM temp_pmtct_pregnancy;
-UPDATE temp_pmtct_preg_patient SET zlemr = ZLEMR(patient_id);
+-- picked as zlemr() does
+DROP TEMPORARY TABLE IF EXISTS temp_pmtct_preg_ids;
+CREATE TEMPORARY TABLE temp_pmtct_preg_ids (patient_id INT, identifier VARCHAR(50), preferred TINYINT, date_created DATETIME, patient_identifier_id INT,
+  INDEX (patient_id, preferred, date_created, patient_identifier_id))
+SELECT i.patient_id, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+FROM patient_identifier i
+INNER JOIN patient_identifier_type pit ON pit.patient_identifier_type_id = i.identifier_type
+INNER JOIN temp_pmtct_preg_patient t ON t.patient_id = i.patient_id
+WHERE (pit.name = 'ZL EMR ID' OR pit.uuid = 'ZL EMR ID')
+AND i.voided = 0;
+UPDATE temp_pmtct_preg_patient t
+SET zlemr = (SELECT i.identifier FROM temp_pmtct_preg_ids i WHERE i.patient_id = t.patient_id
+             ORDER BY i.preferred DESC, i.date_created DESC, i.patient_identifier_id DESC LIMIT 1);
 
 UPDATE temp_pmtct_pregnancy t
 INNER JOIN temp_pmtct_preg_patient p ON p.patient_id = t.patient_id

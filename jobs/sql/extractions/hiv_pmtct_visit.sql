@@ -114,8 +114,23 @@ hivemr_v1						VARCHAR(25)
 INSERT INTO temp_identifiers(patient_id)
 select distinct patient_id from temp_hiv_pmtct_visit;
 
-update temp_identifiers t set hivemr_v1  = patient_identifier(patient_id, '139766e8-15f5-102d-96e4-000c29c2a5d7');          
-update temp_identifiers t set emr_id  = zlemr(patient_id);	
+-- identifiers, picked as patient_identifier() and zlemr() do
+drop temporary table if exists temp_identifier_rows;
+create temporary table temp_identifier_rows (patient_id int, type_name varchar(50), type_uuid char(38), identifier varchar(50), preferred tinyint,
+  date_created datetime, patient_identifier_id int, index (patient_id, preferred, date_created, patient_identifier_id))
+select i.patient_id, pit.name as type_name, pit.uuid as type_uuid, i.identifier, i.preferred, i.date_created, i.patient_identifier_id
+from patient_identifier i
+inner join patient_identifier_type pit on pit.patient_identifier_type_id = i.identifier_type
+inner join temp_identifiers t on t.patient_id = i.patient_id
+where i.voided = 0
+and (pit.name in ('ZL EMR ID', '139766e8-15f5-102d-96e4-000c29c2a5d7') or pit.uuid in ('ZL EMR ID', '139766e8-15f5-102d-96e4-000c29c2a5d7'));
+
+update temp_identifiers t set hivemr_v1 = (select i.identifier from temp_identifier_rows i where i.patient_id = t.patient_id
+    and (i.type_name = '139766e8-15f5-102d-96e4-000c29c2a5d7' or i.type_uuid = '139766e8-15f5-102d-96e4-000c29c2a5d7')
+    order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_identifiers t set emr_id = (select i.identifier from temp_identifier_rows i where i.patient_id = t.patient_id
+    and (i.type_name = 'ZL EMR ID' or i.type_uuid = 'ZL EMR ID')
+    order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
 CREATE INDEX temp_identifiers_p ON temp_identifiers (patient_id);
 
@@ -214,7 +229,8 @@ set @zlSite_name = concept_name(@zlSite, @locale);
 UPDATE temp_hiv_pmtct_visit t
 inner join temp_obs_group_latest l on l.obs_group_id = t.rt_in_obs_group_id and l.concept_id = @tranReferLoc
 inner join obs o on o.obs_id = l.obs_id
-set referral_transfer_location_in = location_name(o.value_text)
+left outer join location lo on lo.location_id = o.value_text
+set referral_transfer_location_in = lo.name
 where internal_external_in = @zlSite_name;
 
 set @exLocName = concept_from_mapping('PIH','11483');
@@ -267,7 +283,8 @@ set @refTranLocOut = concept_from_mapping('PIH','8621');
 UPDATE temp_hiv_pmtct_visit t
 inner join temp_obs_group_latest l on l.obs_group_id = t.rt_out_obs_group_id and l.concept_id = @refTranLocOut
 inner join obs o on o.obs_id = l.obs_id
-set referral_transfer_location_out = location_name(o.value_text)
+left outer join location lo on lo.location_id = o.value_text
+set referral_transfer_location_out = lo.name
 where
 	internal_external_out = @zlSite_name;
 
