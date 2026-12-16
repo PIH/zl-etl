@@ -173,15 +173,19 @@ update temp_HIV_regimens
 set art_start_date = date(OrderReasonStartDate(patient_id, 'CIEL','138405'));
   
 -- regimen line original
--- for the most current line (index_descending_category = 1) it uses the ART line from the first entry (index_ascending_category = 1)
+-- for the most current ART order (latest start_date, order_id) it uses the ART line from the first ART order
+-- (the index_*_category columns are only filled downstream)
 drop temporary table if exists dup_HIV_regimens;
-CREATE TEMPORARY TABLE dup_HIV_regimens SELECT * FROM temp_HIV_regimens;
+CREATE TEMPORARY TABLE dup_HIV_regimens (index (patient_id)) SELECT * FROM temp_HIV_regimens where drug_category = 'ART';
+drop temporary table if exists dup_HIV_regimens2;
+CREATE TEMPORARY TABLE dup_HIV_regimens2 (index (patient_id)) SELECT * FROM dup_HIV_regimens;
 
 update temp_HIV_regimens t
-inner join dup_HIV_regimens d on d.patient_id = t.patient_id and d.drug_category = t.drug_category 
-  and d.index_ascending_category = 1
-set t.regimen_line_original = d.art_treatment_line
-where t.index_descending_category = 1 and t.drug_category = 'ART';
+set t.regimen_line_original = (select d.art_treatment_line from dup_HIV_regimens d where d.patient_id = t.patient_id
+  order by d.start_date, d.order_id limit 1)
+where t.drug_category = 'ART'
+and t.order_id = (select d2.order_id from dup_HIV_regimens2 d2 where d2.patient_id = t.patient_id
+  order by d2.start_date desc, d2.order_id desc limit 1);
 
 -- select output
 select
