@@ -3,7 +3,7 @@ SELECT encounter_type_id  INTO @enc_type FROM encounter_type et WHERE uuid='f9cf
 SELECT program_id  INTO @prog_id FROM program p WHERE uuid='5bdbf9f6-690c-11e8-adc0-fa7ae01bbebc';
 SET @partition = '${partitionNum}';
 
-DROP TABLE IF EXISTS oncology_program;
+DROP TEMPORARY TABLE IF EXISTS oncology_program;
 CREATE TEMPORARY TABLE oncology_program (
 patient_id int,
 patient_program_id int,

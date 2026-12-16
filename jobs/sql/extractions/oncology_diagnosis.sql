@@ -2,7 +2,7 @@ SELECT encounter_type_id  INTO @enc_type_intake FROM encounter_type et WHERE uui
 SELECT encounter_type_id  INTO @enc_type_tp FROM encounter_type et WHERE uuid='f9cfdf8b-d086-4658-9b9d-45a62896da03';
 SET @partition = '${partitionNum}';
 
-DROP TABLE IF EXISTS oncology_diagnosis;
+DROP TEMPORARY TABLE IF EXISTS oncology_diagnosis;
 CREATE TEMPORARY TABLE oncology_diagnosis (
 patient_id int,
 emr_id varchar(50),
