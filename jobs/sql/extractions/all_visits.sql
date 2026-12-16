@@ -102,6 +102,41 @@ update temp_visits tv
 inner join temp_users tu on tu.creator = tv.visit_creator
 set tv.visit_user_entered = tu.creator_name;
 
+-- check-in: the visit's latest non-voided check-in encounter (by date, then highest id)
+select encounter_type_id into @checkin_enc_type from encounter_type where uuid = '55a0d3ea-a4d7-4e88-8f01-5aceb2d3c61b';
+set @c_pih_8879 = concept_from_mapping('PIH','8879');
+
+drop temporary table if exists temp_visit_checkins;
+create temporary table temp_visit_checkins
+(visit_id int(11), encounter_datetime datetime, encounter_id int(11),
+ index temp_visit_checkins_pick (visit_id, encounter_datetime, encounter_id))
+select e.visit_id, e.encounter_datetime, e.encounter_id
+from encounter e
+where e.encounter_type = @checkin_enc_type
+  and e.voided = 0
+  and e.visit_id is not null;
+
+update temp_visits t set t.checkin_encounter_id = (select c.encounter_id from temp_visit_checkins c where c.visit_id = t.visit_id order by c.encounter_datetime desc, c.encounter_id desc limit 1);
+
+create index temp_visits_ci on temp_visits(checkin_encounter_id);
+
+-- visit reason: the check-in's coded PIH:8879 answers, as obs_value_coded_list()
+drop temporary table if exists temp_visit_reasons;
+create temporary table temp_visit_reasons
+(encounter_id int(11) primary key,
+ visit_reason text)
+select o.encounter_id,
+       group_concat(distinct concept_name(o.value_coded, @locale) order by concept_name(o.value_coded, @locale) separator ' | ') as visit_reason
+from obs o
+inner join temp_visit_checkins c on c.encounter_id = o.encounter_id
+where o.concept_id = @c_pih_8879
+  and o.voided = 0
+group by o.encounter_id;
+
+update temp_visits t
+inner join temp_visit_reasons r on r.encounter_id = t.checkin_encounter_id
+set t.visit_reason = left(r.visit_reason, 255);
+
 drop temporary table if exists temp_visits_dates;
 create temporary table temp_visits_dates
 select patient_id, visit_id, visit_date_started from temp_visits;
