@@ -90,6 +90,7 @@ if(TIMESTAMPDIFF(MINUTE, obs_datetime, date_created) > 30, @yes, @non)
 from obs o
 where 
 concept_id IN (@diagnosis, @diagnosis_non_coded)
+and o.voided = 0
 and obs_group_id in (select obs_id from obs o1 where voided = 0 and concept_id = concept_from_mapping('PIH','Visit Diagnoses'))
 and encounter_id in (select encounter_id from encounter e where voided = 0 and encounter_type in (@mch_encounter, @obgyn_encounter));
 
