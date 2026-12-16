@@ -236,7 +236,7 @@ INNER JOIN temp_cs_obs o ON o.person_id = tm.patient_id
    
 # locality
 -- the latest entered address (highest person_address_id) (P10)
-UPDATE temp_mch_patient tm JOIN (SELECT person_id, MAX(person_address_id) AS person_address_id FROM person_address GROUP BY person_id) l ON l.person_id = tm.patient_id
+UPDATE temp_mch_patient tm JOIN (SELECT person_id, MAX(person_address_id) AS person_address_id FROM person_address WHERE voided = 0 GROUP BY person_id) l ON l.person_id = tm.patient_id
     JOIN person_address o ON o.person_address_id = l.person_address_id
     SET locality = o.address1;
 
