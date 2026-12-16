@@ -26,6 +26,9 @@ CREATE TEMPORARY TABLE temp_covid_encounters
 );
 
 -- insert into temp_covid_encounters
+set @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+set @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
+set @et_covid_discharge = ENCOUNTER_TYPE('COVID-19 Discharge');
 INSERT INTO temp_covid_encounters
 (
 	encounter_id,
@@ -48,7 +51,7 @@ FROM
 	encounter
 WHERE
 	voided = 0
-	AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'), ENCOUNTER_TYPE('COVID-19 Discharge'));
+	AND encounter_type IN (@et_covid_admission, @et_covid_progress, @et_covid_discharge);
 
 UPDATE temp_covid_encounters tc LEFT JOIN encounter_type et ON tc.encounter_type_id = et.encounter_type_id
 SET encounter_type = et.name;
