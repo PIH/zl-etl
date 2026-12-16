@@ -34,15 +34,28 @@ create index temp_all_encounters_encounterId ON temp_all_encounters (encounter_i
 -- Load the encounters
 update temp_all_encounters t
 inner join encounter e on t.encounter_id = e.encounter_id
+left outer join encounter_type et on et.encounter_type_id = e.encounter_type
 set t.encounter_datetime = e.encounter_datetime,
-    t.encounter_type_name = encounter_type_name_from_id(e.encounter_type),
+    t.encounter_type_name = et.name,
     t.location_id = e.location_id,
     t.patient_id = e.patient_id,
     t.visit_id = e.visit_id,
-    t.user_entered = person_name_of_user(e.creator),
+    t.creator = e.creator,
     t.entered_datetime = e.date_created,
     t.voided = e.voided
 ;
+
+-- user entered, once per user
+drop temporary table if exists temp_users;
+create temporary table temp_users (creator int(11) primary key, user_entered varchar(255));
+insert into temp_users (creator)
+select distinct creator from temp_all_encounters where creator is not null;
+update temp_users set user_entered = person_name_of_user(creator);
+
+create index temp_all_encounters_ci on temp_all_encounters(creator);
+update temp_all_encounters t
+inner join temp_users u on u.creator = t.creator
+set t.user_entered = u.user_entered;
 
 create index temp_all_encounters_li on temp_all_encounters(location_id);
 -- Sets encounter_location from the encounter's location.
