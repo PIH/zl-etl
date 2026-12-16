@@ -1,7 +1,7 @@
 SELECT encounter_type_id  INTO @enc_type FROM encounter_type et WHERE uuid='a936ae01-6d10-455d-befc-b2d1828dad04';
 SET @partition = '${partitionNum}';
 
-DROP TABLE IF EXISTS oncology_intake;
+DROP TEMPORARY TABLE IF EXISTS oncology_intake;
 CREATE TEMPORARY TABLE oncology_intake (
 patient_id int,
 emr_id varchar(50),
@@ -191,7 +191,7 @@ SET ecog_obs_group_id = (
 	SELECT obs_group_id
 	FROM obs 
 	WHERE encounter_id = tgt.encounter_id
-	AND patient_id = tgt.patient_id
+	AND voided = 0
 	AND concept_id=concept_from_mapping('PIH','10358')
 	ORDER BY obs_id
 	LIMIT 1
@@ -224,7 +224,7 @@ SET zldsi_obs_group_id = (
 	SELECT obs_group_id
 	FROM obs 
 	WHERE encounter_id = tgt.encounter_id
-	AND patient_id = tgt.patient_id
+	AND voided = 0
 	AND concept_id=concept_from_mapping('PIH','10584')
 	ORDER BY obs_id
 	LIMIT 1
