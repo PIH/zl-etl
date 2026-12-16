@@ -12,6 +12,10 @@ DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_results_app_encounter;
 DROP TEMPORARY TABLE IF EXISTS temp_final_covid_lab_encounters;
 DROP TABLE IF EXISTS temp_covid_lab_app_result;
 
+SET @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+SET @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
+SET @et_laboratory_results = ENCOUNTER_TYPE('Laboratory Results');
+
 -- create temporary tale temp_covid_lab_encounters
 -- encounters from covid forms
 CREATE TEMPORARY TABLE temp_covid_lab_encounters
@@ -43,18 +47,20 @@ INSERT INTO temp_covid_lab_encounters
     user_entered
 )
 SELECT
-    encounter_id,
-    encounter_type,
-    patient_id,
-    DATE(encounter_datetime),
-    ENCOUNTER_LOCATION_NAME(encounter_id),
-    date_created,
-    username(creator)
+    e.encounter_id,
+    e.encounter_type,
+    e.patient_id,
+    DATE(e.encounter_datetime),
+    l.name,
+    e.date_created,
+    IFNULL(u.username, u.system_id)
 FROM
-    encounter
+    encounter e
+LEFT OUTER JOIN location l ON l.location_id = e.location_id
+LEFT OUTER JOIN users u ON u.user_id = e.creator
 WHERE
-    voided = 0
-  AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'));
+    e.voided = 0
+  AND e.encounter_type IN (@et_covid_admission, @et_covid_progress);
 
 -- encounters from lab results app
 CREATE TEMPORARY TABLE temp_covid_lab_results_app_encounter
@@ -94,17 +100,20 @@ INSERT INTO temp_covid_lab_results_app_encounter(
 )
 SELECT
     e.encounter_id,
-    encounter_type,
-    patient_id,
-    DATE(encounter_datetime),
-    ENCOUNTER_LOCATION_NAME(e.encounter_id),
+    e.encounter_type,
+    e.patient_id,
+    DATE(e.encounter_datetime),
+    l.name,
     e.date_created,
-    username(e.creator),
-    concept_id,
-    value_coded,
-    obs_id
-FROM encounter e INNER JOIN obs o ON e.encounter_id = o.encounter_id AND e.patient_id = o.person_id AND o.voided = 0 AND e.voided = 0 WHERE encounter_type = ENCOUNTER_TYPE('Laboratory Results')
-                                                                                                                                        AND concept_id IN (@covid_165853, @covid_165852, @covid_165840, @covid_165865);
+    IFNULL(u.username, u.system_id),
+    o.concept_id,
+    o.value_coded,
+    o.obs_id
+FROM encounter e INNER JOIN obs o ON e.encounter_id = o.encounter_id AND e.patient_id = o.person_id AND o.voided = 0 AND e.voided = 0
+LEFT OUTER JOIN location l ON l.location_id = e.location_id
+LEFT OUTER JOIN users u ON u.user_id = e.creator
+WHERE e.encounter_type = @et_laboratory_results
+                                                                                                                                        AND o.concept_id IN (@covid_165853, @covid_165852, @covid_165840, @covid_165865);
 
 CREATE TEMPORARY TABLE temp_final_covid_lab_encounters AS
 SELECT * FROM temp_covid_lab_encounters
@@ -112,6 +121,7 @@ UNION ALL
 SELECT * FROM temp_covid_lab_results_app_encounter
 ;
 CREATE INDEX temp_final_covid_lab_encounters_oi ON temp_final_covid_lab_encounters(obs_id);
+CREATE INDEX temp_final_covid_lab_encounters_ei ON temp_final_covid_lab_encounters(encounter_id);
 
 -- Delete test patients
 DELETE FROM temp_final_covid_lab_encounters
@@ -141,6 +151,8 @@ INNER JOIN encounter e ON e.encounter_id = tc.encounter_id
 INNER JOIN locations l ON l.location_id = e.location_id
 SET tc.site = l.site;
 
+CREATE INDEX temp_final_covid_lab_encounters_vi ON temp_final_covid_lab_encounters(visit_id);
+
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
 -- associated directly with the Visit Location — more accurate than the ancestor walk.
@@ -150,12 +162,21 @@ INNER JOIN locations l ON l.location_id = v.location_id
 SET tc.visit_location = l.location_name,
     tc.site = l.location_name;
 
+SET @c_pih_12973 = CONCEPT_FROM_MAPPING('PIH', '12973');
+SET @c_ciel_159959 = CONCEPT_FROM_MAPPING('CIEL', '159959');
+SET @c_pih_sputum_collection_date = CONCEPT_FROM_MAPPING('PIH', 'SPUTUM COLLECTION DATE');
+SET @c_pih_lab_test_ordered_coded = CONCEPT_FROM_MAPPING('PIH', 'Lab test ordered coded');
+
 ### lab set(specimen set) -- parent obs
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_specimen_set;
 CREATE TEMPORARY TABLE temp_covid_lab_specimen_set (
     SELECT obs_id, person_id, encounter_id, obs_datetime,
-           location_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '12973') AND encounter_id IN (SELECT encounter_id FROM temp_final_covid_lab_encounters)
+           location_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_12973 AND encounter_id IN (SELECT encounter_id FROM temp_final_covid_lab_encounters)
 );
+CREATE INDEX temp_covid_lab_specimen_set_oi ON temp_covid_lab_specimen_set(obs_id);
+CREATE INDEX temp_covid_lab_specimen_set_ei ON temp_covid_lab_specimen_set(encounter_id);
+
+-- The member tables below read only the members of these specimen sets: the final query joins nothing else.
 
 ### specimen source
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_specimen_source;
@@ -171,10 +192,11 @@ CREATE TEMPORARY TABLE temp_covid_lab_specimen_source
             GROUP_CONCAT(value_coded ORDER BY obs_id),
             GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY obs_id SEPARATOR " | ") specimen_source
         FROM obs WHERE voided = 0 AND
-                concept_id = CONCEPT_FROM_MAPPING('CIEL', '159959') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs)
+                concept_id = @c_ciel_159959 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set)
         GROUP BY obs_group_id
         ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_specimen_source_og ON temp_covid_lab_specimen_source(obs_group_id);
 
 ## specimen collection date
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_specimen_date;
@@ -189,8 +211,9 @@ CREATE TEMPORARY TABLE temp_covid_lab_specimen_date
             CONCEPT_NAME(concept_id, 'en'),
             value_datetime
         FROM obs WHERE voided = 0 AND
-                concept_id = CONCEPT_FROM_MAPPING('PIH', 'SPUTUM COLLECTION DATE') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+                concept_id = @c_pih_sputum_collection_date AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_specimen_date_og ON temp_covid_lab_specimen_date(obs_group_id);
 
 ### Antibody results
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_antibody;
@@ -207,8 +230,9 @@ CREATE TEMPORARY TABLE temp_covid_lab_antibody
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
-          AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+          AND concept_id = @covid_165853 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_antibody_og ON temp_covid_lab_antibody(obs_group_id);
 
 ### Antigen results
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_antigen;
@@ -225,8 +249,9 @@ CREATE TEMPORARY TABLE temp_covid_lab_antigen
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
-          AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+          AND concept_id = @covid_165852 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_antigen_og ON temp_covid_lab_antigen(obs_group_id);
 
 ### RT PCR
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_pcr;
@@ -243,8 +268,9 @@ CREATE TEMPORARY TABLE temp_covid_lab_pcr
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
-          AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+          AND concept_id = @covid_165840 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_pcr_og ON temp_covid_lab_pcr(obs_group_id);
 
 ### Gene Expert
 DROP TEMPORARY TABLE IF EXISTS temp_covid_gene_expert;
@@ -261,8 +287,9 @@ CREATE TEMPORARY TABLE temp_covid_gene_expert
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
-          AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+          AND concept_id = @covid_165865 AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_gene_expert_og ON temp_covid_gene_expert(obs_group_id);
 
 ## Lab test ordered
 DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_test_ordered;
@@ -279,9 +306,10 @@ CREATE TEMPORARY TABLE temp_covid_lab_test_ordered
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
-          AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Lab test ordered coded')
-          AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
+          AND concept_id = @c_pih_lab_test_ordered_coded
+          AND obs_group_id IN (SELECT obs_id FROM temp_covid_lab_specimen_set) ORDER BY person_id
     );
+CREATE INDEX temp_covid_lab_test_ordered_og ON temp_covid_lab_test_ordered(obs_group_id);
 
 ### final table for the lab results
 DROP TEMPORARY TABLE IF EXISTS temp_covid_specimen_results;
@@ -290,13 +318,13 @@ SELECT
     lt.person_id,
     lt.obs_group_id,
     lt.encounter_id,
-    MAX(IF(lt.value_coded = CONCEPT_FROM_MAPPING('CIEL', '165853'), 'Yes', NULL)) antibody,
+    MAX(IF(lt.value_coded = @covid_165853, 'Yes', NULL)) antibody,
     CONCEPT_NAME(la.value_coded, 'en') antibody_results,
-    MAX(IF(lt.value_coded = CONCEPT_FROM_MAPPING('CIEL', '165852'), 'Yes', NULL)) antigen,
+    MAX(IF(lt.value_coded = @covid_165852, 'Yes', NULL)) antigen,
     CONCEPT_NAME(lan.value_coded, 'en') antigen_results,
-    MAX(IF(lt.value_coded = CONCEPT_FROM_MAPPING('CIEL', '165840'), 'Yes', NULL)) pcr,
+    MAX(IF(lt.value_coded = @covid_165840, 'Yes', NULL)) pcr,
     CONCEPT_NAME(lp.value_coded, 'en') pcr_results,
-    MAX(IF(lt.value_coded = CONCEPT_FROM_MAPPING('CIEL', '165865'), 'Yes', NULL)) genexpert,
+    MAX(IF(lt.value_coded = @covid_165865, 'Yes', NULL)) genexpert,
     CONCEPT_NAME(lg.value_coded, 'en') genexpert_results
 FROM
     temp_covid_lab_test_ordered lt
@@ -309,6 +337,7 @@ FROM
         LEFT OUTER JOIN
     temp_covid_gene_expert lg ON lt.obs_group_id = lg.obs_group_id
 GROUP BY lt.obs_group_id;
+CREATE INDEX temp_covid_specimen_results_og ON temp_covid_specimen_results(obs_group_id);
 
 #### Lab results app section
 CREATE TEMPORARY TABLE temp_covid_lab_app_result
@@ -338,7 +367,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_app_result
 );
 
 INSERT INTO temp_covid_lab_app_result(encounter_id, encounter_date, encounter_type, location, date_entered, user_entered)
-SELECT DISTINCT(encounter_id), encounter_date, encounter_type, location, date_entered, user_entered FROM temp_final_covid_lab_encounters WHERE encounter_type_id = ENCOUNTER_TYPE('Laboratory Results');
+SELECT DISTINCT(encounter_id), encounter_date, encounter_type, location, date_entered, user_entered FROM temp_final_covid_lab_encounters WHERE encounter_type_id = @et_laboratory_results;
 
 
 UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfcl ON tcl.encounter_id = tfcl.encounter_id
@@ -380,11 +409,17 @@ UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON t
     INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
     SET genexpert_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
+-- EMR ids once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_emrids;
+CREATE TEMPORARY TABLE temp_covid_lab_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_covid_lab_emrids (patient_id) SELECT DISTINCT person_id FROM temp_covid_lab_specimen_set;
+UPDATE temp_covid_lab_emrids SET emr_id = zlemr(patient_id);
+
 ### Final query
 DROP TEMPORARY TABLE IF EXISTS temp_final_query;
 CREATE TEMPORARY TABLE temp_final_query AS
 SELECT
-    zlemr(ls.person_id) emr_id,
+    ids.emr_id emr_id,
     ls.encounter_id,
     ls.obs_id,
     e.encounter_date,
@@ -408,6 +443,7 @@ SELECT
     genexpert_results
 FROM
     temp_covid_lab_specimen_set ls
+    INNER JOIN temp_covid_lab_emrids ids ON ids.patient_id = ls.person_id
     LEFT OUTER JOIN
     temp_final_covid_lab_encounters e ON e.encounter_id = ls.encounter_id
     LEFT OUTER JOIN
