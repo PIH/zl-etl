@@ -132,23 +132,68 @@ CREATE TEMPORARY TABLE temp_dx_concept
  age_restricted     int(1),
  oncology           int(1)
 );
-insert into temp_dx_concept
+insert into temp_dx_concept (diagnosis_concept, diagnosis_coded_fr, diagnosis_coded_en)
 select c.diagnosis_concept,
        concept_name(c.diagnosis_concept, 'fr'),
-       concept_name(c.diagnosis_concept, 'en'),
-       retrieveICD10(c.diagnosis_concept),
-       concept_in_set(c.diagnosis_concept, @set_weekly_notifiable),
-       concept_in_set(c.diagnosis_concept, @set_urgent),
-       concept_in_set(c.diagnosis_concept, @set_santeFamn),
-       concept_in_set(c.diagnosis_concept, @set_psychological),
-       concept_in_set(c.diagnosis_concept, @set_pediatric),
-       concept_in_set(c.diagnosis_concept, @set_outpatient),
-       concept_in_set(c.diagnosis_concept, @set_ncd),
-       concept_in_set(c.diagnosis_concept, @non_diagnoses),
-       concept_in_set(c.diagnosis_concept, @set_ed),
-       concept_in_set(c.diagnosis_concept, @set_age_restricted),
-       concept_in_set(c.diagnosis_concept, @set_oncology)
+       concept_name(c.diagnosis_concept, 'en')
 from (select distinct diagnosis_concept from temp_dx_obs where diagnosis_concept is not null) c;
+
+-- ICD-10 code as retrieveICD10(): candidate mappings copied once, then picked per concept in its order
+drop temporary table if exists temp_dx_icd10;
+create temporary table temp_dx_icd10
+(
+ concept_id int(11),
+ same_as    int(1),
+ code       varchar(255),
+ term_id    int(11),
+ index temp_dx_icd10_c (concept_id)
+);
+insert into temp_dx_icd10
+select crm.concept_id, if(cmt.uuid = '35543629-7d8c-11e1-909d-c80aa9edcf4e', 0, 1), crt.code, crt.concept_reference_term_id
+from concept_reference_map crm
+inner join temp_dx_concept dc on dc.diagnosis_concept = crm.concept_id
+inner join concept_reference_term crt on crm.concept_reference_term_id = crt.concept_reference_term_id
+inner join concept_reference_source crs on crt.concept_source_id = crs.concept_source_id and crs.retired = 0
+inner join concept_map_type cmt on cmt.concept_map_type_id = crm.concept_map_type_id
+where crt.retired = 0
+and crs.name = 'ICD-10-WHO';
+
+update temp_dx_concept t set t.icd10_code = (select x.code from temp_dx_icd10 x where x.concept_id = t.diagnosis_concept order by x.same_as, x.code, x.term_id limit 1);
+
+-- set membership as concept_in_set(): 1 when in the set or one of its member sets, otherwise NULL
+update temp_dx_concept t set t.weekly_notifiable = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_weekly_notifiable)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_weekly_notifiable and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.urgent = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_urgent)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_urgent and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.santeFamn = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_santeFamn)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_santeFamn and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.psychological = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_psychological)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_psychological and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.pediatric = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_pediatric)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_pediatric and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.outpatient = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_outpatient)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_outpatient and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.ncd = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_ncd)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_ncd and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.non_diagnosis = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @non_diagnoses)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @non_diagnoses and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.ed = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_ed)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_ed and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.age_restricted = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_age_restricted)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_age_restricted and cs2.concept_id = t.diagnosis_concept), 1, null);
+update temp_dx_concept t set t.oncology = if(exists (select 1 from concept_set cs where cs.concept_id = t.diagnosis_concept and cs.concept_set = @set_oncology)
+        or exists (select 1 from concept_set cs inner join concept_set cs2 on cs2.concept_set = cs.concept_id
+                   where cs.concept_set = @set_oncology and cs2.concept_id = t.diagnosis_concept), 1, null);
 
 -- each patient's address, picked once per patient (P4)
 DROP TEMPORARY TABLE IF EXISTS temp_dx_address;
@@ -204,10 +249,10 @@ CREATE TEMPORARY TABLE temp_dx_patient
 );
 insert into temp_dx_patient
 select p.patient_id,
-       dosid(p.patient_id),
-       patient_identifier(p.patient_id, @primary_id_type),
+       null,
+       null,
        r.loc_registered,
-       unknown_patient(p.patient_id),
+       null,
        if(pe.voided = 0, pe.gender, null),
        a.state_province,
        a.city_village,
@@ -216,12 +261,62 @@ select p.patient_id,
        a.address2,
        pe.birthdate,
        pe.birthdate_estimated,
-       cdc_id(p.patient_id)
+       null
 from (select distinct patient_id from temp_dx_obs) p
 left join person pe on pe.person_id = p.patient_id
 left join temp_dx_registration r on r.patient_id = p.patient_id
 left join temp_dx_address da on da.patient_id = p.patient_id
 left join person_address a on a.person_address_id = da.person_address_id;
+
+set @primary_id_type_id = (select patient_identifier_type_id from patient_identifier_type
+    where name = @primary_id_type or uuid = @primary_id_type order by patient_identifier_type_id limit 1);
+set @dossier_id_type_id = (select patient_identifier_type_id from patient_identifier_type
+    where uuid = 'e66645eb-03a8-4991-b4ce-e87318e37566' order by patient_identifier_type_id limit 1);
+-- candidate identifiers of the job's patients, picked per patient below in patient_identifier()'s /
+-- dosid()'s own order (P6: one read of patient_identifier, then picks from an indexed temp table)
+drop temporary table if exists temp_dx_ids;
+create temporary table temp_dx_ids
+(
+ patient_identifier_id int(11) primary key,
+ patient_id            int(11),
+ identifier_type       int(11),
+ identifier            varchar(50),
+ preferred             tinyint(1),
+ date_created          datetime,
+ index temp_dx_ids_pt (patient_id, identifier_type)
+);
+insert into temp_dx_ids
+select i.patient_identifier_id, i.patient_id, i.identifier_type, i.identifier, i.preferred, i.date_created
+from patient_identifier i
+inner join temp_dx_patient pts on pts.patient_id = i.patient_id
+where i.voided = 0
+and i.identifier_type in (@primary_id_type_id, @dossier_id_type_id);
+
+update temp_dx_patient t set t.patient_primary_id = (select i.identifier from temp_dx_ids i where i.patient_id = t.patient_id and i.identifier_type = @primary_id_type_id
+     order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
+update temp_dx_patient t set t.dossierId = (select i.identifier from temp_dx_ids i where i.patient_id = t.patient_id and i.identifier_type = @dossier_id_type_id
+     order by i.preferred desc, i.date_created asc, i.patient_identifier_id asc limit 1);
+
+-- unknown patient flag as unknown_patient(): the patient's id when a non-voided Unknown patient attribute exists
+set @unknown_patient_attr = (select person_attribute_type_id from person_attribute_type where name = 'Unknown patient');
+update temp_dx_patient t
+inner join (select distinct person_id from person_attribute
+            where person_attribute_type_id = @unknown_patient_attr and voided = 0) u on u.person_id = t.patient_id
+set t.unknown_patient = u.person_id;
+
+-- section communale CDC id as cdc_id(): the address hierarchy section of the patient's picked address
+-- (same pick as cdc_id(); the lowest entry id if the names match more than one section)
+update temp_dx_patient t
+inner join (select da.patient_id, min(ahe_section.address_hierarchy_entry_id) as section_id
+            from temp_dx_address da
+            inner join person_address pa on pa.person_address_id = da.person_address_id
+            inner join address_hierarchy_entry ahe_country on ahe_country.name = pa.country
+            inner join address_hierarchy_entry ahe_dept on ahe_dept.level_id = ahe_country.level_id + 1 and ahe_dept.parent_id = ahe_country.address_hierarchy_entry_id and ahe_dept.name = pa.state_province
+            inner join address_hierarchy_entry ahe_commune on ahe_commune.level_id = ahe_dept.level_id + 1 and ahe_commune.parent_id = ahe_dept.address_hierarchy_entry_id and ahe_commune.name = pa.city_village
+            inner join address_hierarchy_entry ahe_section on ahe_section.level_id = ahe_commune.level_id + 1 and ahe_section.parent_id = ahe_commune.address_hierarchy_entry_id and ahe_section.name = pa.address3
+            group by da.patient_id) s on s.patient_id = t.patient_id
+inner join address_hierarchy_entry ahe on ahe.address_hierarchy_entry_id = s.section_id
+set t.section_communale_CDC_ID = ahe.user_generated_id;
 
 -- user names and encounter type names (small tables; function runs once per user / type)
 DROP TEMPORARY TABLE IF EXISTS temp_dx_users;
@@ -230,8 +325,31 @@ CREATE TEMPORARY TABLE temp_dx_users
  user_id   int(11) primary key,
  user_name varchar(255)
 );
-insert into temp_dx_users
-select user_id, person_name_of_user(user_id) from users;
+insert into temp_dx_users (user_id)
+select user_id from users;
+
+-- user names as person_name_of_user(): candidate names copied once, then picked per user in its order
+drop temporary table if exists temp_dx_user_names;
+create temporary table temp_dx_user_names
+(
+ user_id        int(11),
+ person_name_id int(11),
+ preferred      tinyint(1),
+ date_created   datetime,
+ given_name     varchar(50),
+ family_name    varchar(50),
+ index temp_dx_user_names_u (user_id)
+);
+insert into temp_dx_user_names
+select u.user_id, pn.person_name_id, pn.preferred, pn.date_created, pn.given_name, pn.family_name
+from users u
+inner join person_name pn on pn.person_id = u.person_id and pn.voided = 0
+where u.user_id in (select user_id from temp_dx_users);
+
+update temp_dx_users t
+set t.user_name = (select concat(n.given_name, ' ', n.family_name) from temp_dx_user_names n
+                   where n.user_id = t.user_id
+                   order by n.preferred desc, n.date_created desc, n.person_name_id desc limit 1);
 
 DROP TEMPORARY TABLE IF EXISTS temp_dx_enc_types;
 CREATE TEMPORARY TABLE temp_dx_enc_types
@@ -240,7 +358,7 @@ CREATE TEMPORARY TABLE temp_dx_enc_types
  encounter_type    varchar(255)
 );
 insert into temp_dx_enc_types
-select encounter_type_id, encounter_type_name_from_id(encounter_type_id) from encounter_type;
+select encounter_type_id, name from encounter_type;
 
 -- provider: as provider(), the first non-voided encounter_provider (by id) whose provider has a name
 DROP TEMPORARY TABLE IF EXISTS temp_dx_provider;
