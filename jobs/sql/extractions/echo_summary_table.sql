@@ -95,6 +95,16 @@ SELECT l.patient_id FROM temp_echo_latest l
 INNER JOIN patient p ON p.patient_id = l.patient_id AND p.voided = 0;
 UPDATE patient_list SET emr_id = zlemr(patient_id);
 
+-- the preferred, then latest, non-voided address of each patient
+DROP TEMPORARY TABLE IF EXISTS temp_echo_address;
+CREATE TEMPORARY TABLE temp_echo_address (patient_id int primary key, person_address_id int);
+INSERT INTO temp_echo_address(patient_id, person_address_id)
+SELECT p.patient_id,
+	(SELECT a.person_address_id FROM person_address a
+	WHERE a.person_id = p.patient_id AND a.voided = 0
+	ORDER BY a.preferred DESC, a.date_created DESC, a.person_address_id DESC LIMIT 1)
+FROM patient_list p;
+
 -- ################# Insert Patients List ##################################################
 INSERT INTO echo_summary_table (patient_id, emrid, age, sex, department, commune, locality, section_communal,heart_failure)
 SELECT p.patient_id,emr_id ,
@@ -106,9 +116,8 @@ SELECT p.patient_id,emr_id ,
              FALSE AS heart_failure
 FROM patient_list p
 INNER JOIN temp_echo_latest le ON le.patient_id = p.patient_id
-INNER JOIN (SELECT person_id, state_province, city_village, address1, address3 
-						FROM person_address
-						GROUP BY person_id) pa ON p.patient_id=pa.person_id 
+LEFT OUTER JOIN temp_echo_address ta ON ta.patient_id = p.patient_id
+LEFT OUTER JOIN person_address pa ON pa.person_address_id = ta.person_address_id
 LEFT OUTER JOIN person pr ON pr.person_id = p.patient_id;
 
 create index echo_summary_table_pi on echo_summary_table(patient_id);
