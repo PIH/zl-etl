@@ -18,7 +18,7 @@ INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_d
 SELECT 
 pp.patient_id,
 pp.patient_program_id,
-zlemr(pp.patient_id) emr_id,
+null emr_id,
 CAST(date_enrolled AS date) status_start_date,
 CAST(date_completed AS date) status_end_date,
 'enrollment_status' status_type,
@@ -32,7 +32,7 @@ INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_d
 SELECT 
 pp.patient_id,
 pp.patient_program_id,
-zlemr(pp.patient_id) emr_id,
+null emr_id,
 CAST(date_completed AS date) status_start_date,
 CAST(date_completed AS date) status_end_date,
 'outcome' status_type,
@@ -52,7 +52,7 @@ INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_d
 SELECT 
 pp.patient_id,
 pp.patient_program_id,
-zlemr(pp.patient_id) emr_id,
+null emr_id,
 cast(ps.start_date AS date) program_status_start_date,
 cast(ps.end_date AS date) program_status_end_date,
 'program_status' status_type,
@@ -72,7 +72,7 @@ INSERT INTO oncology_program(patient_id,patient_program_id,emr_id,status_start_d
 SELECT 
 pp.patient_id,
 pp.patient_program_id,
-zlemr(pp.patient_id) emr_id,
+null emr_id,
 cast(ps.start_date AS date) treatment_status_start_date,
 cast(ps.end_date AS date) treatment_status_end_date,
 'treatment_status' status_type,
@@ -84,6 +84,14 @@ WHERE pp.program_id = @prog_id
 AND pp.voided = 0
 AND ps.voided = 0
 AND pws.concept_id IN (@treatment_10364, @treatment_10359);
+
+-- emr_id, once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_emrids;
+CREATE TEMPORARY TABLE temp_emrids (patient_id int PRIMARY KEY, emr_id varchar(50));
+INSERT INTO temp_emrids(patient_id) SELECT DISTINCT patient_id FROM oncology_program;
+UPDATE temp_emrids SET emr_id = zlemr(patient_id);
+CREATE INDEX oncology_program_pi ON oncology_program(patient_id);
+UPDATE oncology_program t INNER JOIN temp_emrids i ON i.patient_id = t.patient_id SET t.emr_id = i.emr_id;
 
 SELECT 
 DISTINCT 
