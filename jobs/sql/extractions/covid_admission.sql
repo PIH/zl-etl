@@ -51,6 +51,8 @@ CREATE TEMPORARY TABLE temp_covid_admission_encounter
 	contact_case_14d			VARCHAR(11)
 );
 
+SET @et_covid_admission = encounter_type('COVID-19 Admission');
+
 -- insert into temp_covid_admission_encounter
 INSERT INTO temp_covid_admission_encounter
 (
@@ -61,16 +63,17 @@ INSERT INTO temp_covid_admission_encounter
     user_entered
 )
 SELECT
-	encounter_id,
-	patient_id,
-	encounter_datetime,
-    date_created,
-    username(creator)
+	e.encounter_id,
+	e.patient_id,
+	e.encounter_datetime,
+    e.date_created,
+    IFNULL(u.username, u.system_id)
 FROM
-	encounter
+	encounter e
+LEFT OUTER JOIN users u ON u.user_id = e.creator
 WHERE
-	voided = 0
-	AND encounter_type in (encounter_type('COVID-19 Admission'));
+	e.voided = 0
+	AND e.encounter_type = @et_covid_admission;
 
 -- Delete test patients
 DELETE FROM temp_covid_admission_encounter
@@ -85,93 +88,152 @@ WHERE
         a.value = 'true'
         AND t.name = 'Test Patient');
 
+-- obs of these encounters, read once and indexed (P6)
+DROP TEMPORARY TABLE IF EXISTS temp_obs;
+CREATE TEMPORARY TABLE temp_obs AS
+SELECT o.obs_id, o.voided, o.encounter_id, o.concept_id, o.value_coded, o.value_datetime, o.value_text, o.comments, o.date_created
+FROM obs o
+INNER JOIN temp_covid_admission_encounter t ON t.encounter_id = o.encounter_id
+WHERE o.voided = 0;
+CREATE INDEX temp_obs_ec ON temp_obs(encounter_id, concept_id);
+
+-- as OBS_SINGLE_VALUE_CODED returns: the name of PIH YES when the answer exists
+SET @yes_name = concept_name(concept_from_mapping('PIH','YES'), global_property_value('default_locale', 'en'));
+SET @c_ciel_111103 = concept_from_mapping('CIEL', '111103');
+SET @c_ciel_112141 = concept_from_mapping('CIEL', '112141');
+SET @c_ciel_112603 = concept_from_mapping('CIEL', '112603');
+SET @c_ciel_113227 = concept_from_mapping('CIEL', '113227');
+SET @c_ciel_113517 = concept_from_mapping('CIEL', '113517');
+SET @c_ciel_115122 = concept_from_mapping('CIEL', '115122');
+SET @c_ciel_117399 = concept_from_mapping('CIEL', '117399');
+SET @c_ciel_117703 = concept_from_mapping('CIEL', '117703');
+SET @c_ciel_121375 = concept_from_mapping('CIEL', '121375');
+SET @c_ciel_1295 = concept_from_mapping('CIEL', '1295');
+SET @c_ciel_138405 = concept_from_mapping('CIEL', '138405');
+SET @c_ciel_142473 = concept_from_mapping('CIEL', '142473');
+SET @c_ciel_142474 = concept_from_mapping('CIEL', '142474');
+SET @c_ciel_145438 = concept_from_mapping('CIEL', '145438');
+SET @c_ciel_155 = concept_from_mapping('CIEL', '155');
+SET @c_ciel_160563 = concept_from_mapping('CIEL', '160563');
+SET @c_ciel_161550 = concept_from_mapping('CIEL', '161550');
+SET @c_ciel_162141 = concept_from_mapping('CIEL', '162141');
+SET @c_ciel_162165 = concept_from_mapping('CIEL', '162165');
+SET @c_ciel_162633 = concept_from_mapping('CIEL', '162633');
+SET @c_ciel_162747 = concept_from_mapping('CIEL', '162747');
+SET @c_ciel_163044 = concept_from_mapping('CIEL', '163044');
+SET @c_ciel_163731 = concept_from_mapping('CIEL', '163731');
+SET @c_ciel_166014 = concept_from_mapping('CIEL', '166014');
+SET @c_ciel_1730 = concept_from_mapping('CIEL', '1730');
+SET @c_ciel_5016 = concept_from_mapping('CIEL', '5016');
+SET @c_ciel_5619 = concept_from_mapping('CIEL', '5619');
+SET @c_ciel_5622 = concept_from_mapping('CIEL', '5622');
+SET @c_pih_12976 = concept_from_mapping('PIH', '12976');
+SET @c_pih_other = concept_from_mapping('PIH', 'OTHER');
+
 -- Health Care Worker
-UPDATE temp_covid_admission_encounter SET health_care_worker = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '5619', 'en');
+UPDATE temp_covid_admission_encounter SET health_care_worker = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_5619, 'en');
 
 -- Health care worker type
-UPDATE temp_covid_admission_encounter SET health_care_worker_type = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '166014', 'en');
+UPDATE temp_covid_admission_encounter SET health_care_worker_type = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_166014, 'en');
 
 -- Home medication
-UPDATE temp_covid_admission_encounter SET home_medications = OBS_VALUE_TEXT(encounter_id, 'CIEL', '162165');
+UPDATE temp_covid_admission_encounter SET home_medications = obs_value_text_from_temp_using_concept_id(encounter_id, @c_ciel_162165);
 
 -- Allergies
-UPDATE temp_covid_admission_encounter SET allergies = OBS_VALUE_TEXT(encounter_id, 'CIEL', '162141');
+UPDATE temp_covid_admission_encounter SET allergies = obs_value_text_from_temp_using_concept_id(encounter_id, @c_ciel_162141);
 
 -- Symptom start date
-UPDATE temp_covid_admission_encounter SET symptom_start_date = OBS_VALUE_DATETIME(encounter_id, 'CIEL', '1730');
+UPDATE temp_covid_admission_encounter SET symptom_start_date = obs_value_datetime_from_temp_using_concept_id(encounter_id, @c_ciel_1730);
 
 -- Comorbidities
 -- Comorbidities(yes/no)
-UPDATE temp_covid_admission_encounter SET comorbidities = OBS_VALUE_CODED_LIST(encounter_id, 'PIH', '12976', 'en');
+UPDATE temp_covid_admission_encounter SET comorbidities = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_pih_12976, 'en');
 
 -- Type 1 DM
-UPDATE temp_covid_admission_encounter SET diabetes_type1 = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '142474');
+UPDATE temp_covid_admission_encounter t SET diabetes_type1 = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_142474);
 
 -- Type 2 DM
-UPDATE temp_covid_admission_encounter SET diabetes_type2 = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '142473');
+UPDATE temp_covid_admission_encounter t SET diabetes_type2 = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_142473);
 
 -- Hypertension
-UPDATE temp_covid_admission_encounter SET hypertension = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '117399');
+UPDATE temp_covid_admission_encounter t SET hypertension = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_117399);
 
 -- Epilepsy
-UPDATE temp_covid_admission_encounter SET epilepsy = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '155');
+UPDATE temp_covid_admission_encounter t SET epilepsy = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_155);
 
 -- Sickle-cell anemia
-UPDATE temp_covid_admission_encounter SET sickle_cell_anemia = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '117703');
+UPDATE temp_covid_admission_encounter t SET sickle_cell_anemia = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_117703);
 
 -- Rheumatic heart disease
-UPDATE temp_covid_admission_encounter SET rheumatic_heart_disease = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '113227');
+UPDATE temp_covid_admission_encounter t SET rheumatic_heart_disease = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_113227);
 
 -- Hiv disease
-UPDATE temp_covid_admission_encounter SET hiv_disease = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '138405');
+UPDATE temp_covid_admission_encounter t SET hiv_disease = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_138405);
 
 -- Chronic kidney disease
-UPDATE temp_covid_admission_encounter SET chronic_kidney_disease = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '145438');
+UPDATE temp_covid_admission_encounter t SET chronic_kidney_disease = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_145438);
 
 -- asthma
-UPDATE temp_covid_admission_encounter SET asthma = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '121375');
+UPDATE temp_covid_admission_encounter t SET asthma = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_121375);
 
 -- copd
-UPDATE temp_covid_admission_encounter SET copd = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '1295');
+UPDATE temp_covid_admission_encounter t SET copd = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_1295);
 
 -- Tuberculosis
-UPDATE temp_covid_admission_encounter SET tuberculosis = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '112141');
+UPDATE temp_covid_admission_encounter t SET tuberculosis = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_112141);
 
 -- Cardiomyopathy
-UPDATE temp_covid_admission_encounter SET cardiomyopathy = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '5016');
+UPDATE temp_covid_admission_encounter t SET cardiomyopathy = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_5016);
 
 -- Stroke
-UPDATE temp_covid_admission_encounter SET stroke = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '111103');
+UPDATE temp_covid_admission_encounter t SET stroke = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_111103);
 
 -- Malnutrition
-UPDATE temp_covid_admission_encounter SET malnutrition = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '115122');
+UPDATE temp_covid_admission_encounter t SET malnutrition = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_115122);
 
 -- Psychosis
-UPDATE temp_covid_admission_encounter SET psychosis = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '113517');
+UPDATE temp_covid_admission_encounter t SET psychosis = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_113517);
 
 -- Substance abuse
-UPDATE temp_covid_admission_encounter SET substance_abuse = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '112603');
+UPDATE temp_covid_admission_encounter t SET substance_abuse = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_112603);
 
 -- Other comorbidity
-UPDATE temp_covid_admission_encounter SET other_comorbidity = OBS_SINGLE_VALUE_CODED(encounter_id, 'CIEL', '162747', 'CIEL', '5622');
+UPDATE temp_covid_admission_encounter t SET other_comorbidity = @yes_name
+WHERE EXISTS (SELECT 1 FROM temp_obs o WHERE o.encounter_id = t.encounter_id AND o.concept_id = @c_ciel_162747 AND o.value_coded = @c_ciel_5622);
 
 -- Other comorbidity specify
-UPDATE temp_covid_admission_encounter SET other_comorbidity_specified = OBS_COMMENTS(encounter_id, 'CIEL', '162747', 'PIH', 'OTHER');
+UPDATE temp_covid_admission_encounter SET other_comorbidity_specified = obs_comments_from_temp_using_concept_id(encounter_id, @c_ciel_162747, @c_pih_other);
 
 -- Other mental health
-UPDATE temp_covid_admission_encounter SET other_mental_health = OBS_VALUE_TEXT(encounter_id, 'CIEL', '163044');
+UPDATE temp_covid_admission_encounter SET other_mental_health = obs_value_text_from_temp_using_concept_id(encounter_id, @c_ciel_163044);
 
 -- tobacco
-UPDATE temp_covid_admission_encounter SET tobacco = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '163731', 'en');
+UPDATE temp_covid_admission_encounter SET tobacco = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_163731, 'en');
 
 -- transfer_from_other_facility
-UPDATE temp_covid_admission_encounter SET transfer_from_other_facility = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '160563', 'en');
+UPDATE temp_covid_admission_encounter SET transfer_from_other_facility = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_160563, 'en');
 
 -- transfer_facility_name
-UPDATE temp_covid_admission_encounter SET transfer_facility_name = OBS_VALUE_TEXT(encounter_id, 'CIEL', '161550');
+UPDATE temp_covid_admission_encounter SET transfer_facility_name = obs_value_text_from_temp_using_concept_id(encounter_id, @c_ciel_161550);
 
 -- contact_case_14d
-UPDATE temp_covid_admission_encounter SET contact_case_14d = OBS_VALUE_CODED_LIST(encounter_id, 'CIEL', '162633', 'en');
+UPDATE temp_covid_admission_encounter SET contact_case_14d = obs_value_coded_list_from_temp_using_concept_id(encounter_id, @c_ciel_162633, 'en');
 
 -- Sets visit_id from the encounter.
 UPDATE temp_covid_admission_encounter t
@@ -184,6 +246,8 @@ INNER JOIN encounter e ON e.encounter_id = t.encounter_id
 INNER JOIN locations l ON l.location_id = e.location_id
 SET t.site = l.site;
 
+CREATE INDEX temp_covid_admission_encounter_vi ON temp_covid_admission_encounter(visit_id);
+
 -- Sets visit_location from the visit's location.
 -- Overrides site with visit_location when a visit exists, since visits are
 -- associated directly with the Visit Location — more accurate than the ancestor walk.
@@ -193,10 +257,16 @@ INNER JOIN locations l ON l.location_id = v.location_id
 SET t.visit_location = l.location_name,
     t.site = l.location_name;
 
+-- EMR ids once per patient
+DROP TEMPORARY TABLE IF EXISTS temp_covid_admission_emrids;
+CREATE TEMPORARY TABLE temp_covid_admission_emrids (patient_id INT PRIMARY KEY, emr_id VARCHAR(50));
+INSERT INTO temp_covid_admission_emrids (patient_id) SELECT DISTINCT patient_id FROM temp_covid_admission_encounter;
+UPDATE temp_covid_admission_emrids SET emr_id = zlemr(patient_id);
+
 ## EXECUTE FINAL SELECTION
 SELECT
-	concat(@partition,'-',encounter_id),
-	zlemr(patient_id),
+	concat(@partition,'-',t.encounter_id),
+	ids.emr_id,
 	encounter_datetime,
     date_entered,
     user_entered,
@@ -232,4 +302,6 @@ SELECT
 	transfer_from_other_facility,
 	transfer_facility_name,
 	contact_case_14d
-FROM temp_covid_admission_encounter ORDER BY patient_id;
+FROM temp_covid_admission_encounter t
+INNER JOIN temp_covid_admission_emrids ids ON ids.patient_id = t.patient_id
+ORDER BY t.patient_id;
