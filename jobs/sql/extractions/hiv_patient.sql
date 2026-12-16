@@ -1255,13 +1255,16 @@ set t.biometrics_code =
         where i.patient_id = t.patient_id and i.id_kind = 'bio'
         order by i.preferred desc, i.date_created desc, i.patient_identifier_id desc limit 1);
 
--- the latest identifier row (highest patient_identifier_id) with that code, found per patient first (P10)
+-- the latest identifier row (highest patient_identifier_id) with that code, found per patient first (P10);
+-- only the patient's own non-voided biometrics identifiers (temp_patient_identifiers, kind 'bio')
 drop temporary table if exists temp_biometrics_identifier;
 create temporary table temp_biometrics_identifier (patient_id int, patient_identifier_id int, index (patient_id));
 insert into temp_biometrics_identifier (patient_id, patient_identifier_id)
-select t.patient_id, max(pid.patient_identifier_id)
+select t.patient_id, max(i.patient_identifier_id)
 from temp_patient t
-inner join patient_identifier pid on pid.identifier = t.biometrics_code
+inner join temp_patient_identifiers i on i.patient_id = t.patient_id
+  and i.id_kind = 'bio'
+  and i.identifier = t.biometrics_code
 group by t.patient_id;
 
 update temp_patient 
