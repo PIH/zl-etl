@@ -224,15 +224,20 @@ tt.other_ncd=st.Other
 ;
 
 -- ----------------------------------------------------- Diabetes TYPE  ----------------------------------------------------------------------------------------------------
+set @c_pih_6692 = concept_from_mapping('PIH','6692');
+set @c_pih_12228 = concept_from_mapping('PIH','12228');
+set @c_pih_11943 = concept_from_mapping('PIH','11943');
+set @c_pih_12227 = concept_from_mapping('PIH','12227');
+set @c_pih_12251 = concept_from_mapping('PIH','12251');
 UPDATE ncd_patient_table tt 
 SET  tt.dm_type =( 
 		SELECT 
 		CASE WHEN value_coded =concept_from_mapping ('PIH','6691') THEN 'Type-1'
-				WHEN value_coded IN (concept_from_mapping ('PIH','6692'),
-													concept_from_mapping('PIH','12228'),
-													concept_from_mapping('PIH','11943'),
-													concept_from_mapping('PIH','12227'),
-													concept_from_mapping('PIH','12251')
+				WHEN value_coded IN (@c_pih_6692,
+													@c_pih_12228,
+													@c_pih_11943,
+													@c_pih_12227,
+													@c_pih_12251
 													) THEN  'Type-2'
 				WHEN value_coded =concept_from_mapping('PIH','7138') THEN 'hyperglycemia without diabetes'
 				WHEN value_coded =concept_from_mapping('PIH','6693') THEN 'Gestational diabetes'
@@ -301,6 +306,11 @@ SET  tt.heart_failure_improbable=FALSE
 WHERE tt.heart_failure=FALSE;
  
  -- ---------------------------------------------- Cardiomyopathy ------------------------------------------------------------------------------------------------
+set @c_pih_7940 = concept_from_mapping('PIH','7940');
+set @c_pih_3129 = concept_from_mapping('PIH','3129');
+set @c_pih_4002 = concept_from_mapping('PIH','4002');
+set @c_pih_3130 = concept_from_mapping('PIH','3130');
+set @c_pih_5016 = concept_from_mapping('PIH','5016');
  UPDATE ncd_patient_table tt 
 SET  tt.cardiomyopathy =( 
 		select -- obs_id,value_coded ,value_text,concept_id,
@@ -317,8 +327,8 @@ SET  tt.cardiomyopathy =(
 		            AND o2.person_id = tt.patient_id 
 		            and o2.concept_id = concept_from_mapping('PIH','3064') 
 		            AND value_coded IN (
-		            concept_from_mapping('PIH','7940'), concept_from_mapping('PIH','3129') , concept_from_mapping('PIH','4002') , concept_from_mapping('PIH','3130') ,
-		            concept_from_mapping('PIH','5016') 
+		            @c_pih_7940, @c_pih_3129 , @c_pih_4002 , @c_pih_3130 ,
+		            @c_pih_5016 
 		            )
 		            ORDER BY person_id,encounter_id DESC, o2.obs_id DESC
 		            LIMIT 1 
