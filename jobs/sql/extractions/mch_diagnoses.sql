@@ -234,7 +234,26 @@ drop temporary table if exists temp_mch_dx_concept;
 create temporary table temp_mch_dx_concept (diagnosis_concept int primary key, icd10_code varchar(255));
 insert into temp_mch_dx_concept (diagnosis_concept)
 select distinct diagnosis_concept from temp_mch_diagnoses where diagnosis_concept is not null;
-update temp_mch_dx_concept set icd10_code = retrieveicd10(diagnosis_concept);
+-- as retrieveICD10(): candidate mappings copied once, then picked per concept in its order (SAME-AS first, then code)
+drop temporary table if exists temp_mch_dx_icd10;
+create temporary table temp_mch_dx_icd10
+(
+ concept_id int(11),
+ same_as    int(1),
+ code       varchar(255),
+ term_id    int(11),
+ index temp_mch_dx_icd10_c (concept_id)
+);
+insert into temp_mch_dx_icd10
+select crm.concept_id, if(cmt.uuid = '35543629-7d8c-11e1-909d-c80aa9edcf4e', 0, 1), crt.code, crt.concept_reference_term_id
+from concept_reference_map crm
+inner join temp_mch_dx_concept dc on dc.diagnosis_concept = crm.concept_id
+inner join concept_reference_term crt on crm.concept_reference_term_id = crt.concept_reference_term_id
+inner join concept_reference_source crs on crt.concept_source_id = crs.concept_source_id and crs.retired = 0
+inner join concept_map_type cmt on cmt.concept_map_type_id = crm.concept_map_type_id
+where crt.retired = 0
+and crs.name = 'ICD-10-WHO';
+update temp_mch_dx_concept t set t.icd10_code = (select x.code from temp_mch_dx_icd10 x where x.concept_id = t.diagnosis_concept order by x.same_as, x.code, x.term_id limit 1);
 update temp_mch_diagnoses t
 inner join temp_mch_dx_concept c on c.diagnosis_concept = t.diagnosis_concept
 set t.icd10_code = c.icd10_code;
