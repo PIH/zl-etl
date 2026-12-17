@@ -211,7 +211,8 @@ set t.dx_order = (select concept_name(o.value_coded, @locale) from obs o
 	t.certainty = (select concept_name(o.value_coded, @locale) from obs o
 	where o.obs_group_id = t.obs_group_id and o.concept_id = @c_pih_1379 and o.voided = 0
 	order by o.obs_id desc limit 1)
-where t.coded = 0;
+where t.coded = 0
+and t.obs_group_id is not null; -- MySQL 5.6 would read every ungrouped obs for each NULL
 
 -- patient level info
 DROP TEMPORARY TABLE IF EXISTS temp_dx_patient;
