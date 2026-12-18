@@ -579,13 +579,12 @@ select obs_group_id, concept_id, max(obs_id) as obs_id from temp_dx where obs_gr
 create index temp_dx_latest_ci on temp_dx_latest (obs_group_id, concept_id);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_1_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 0)
-set diagnosis_1_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 0);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_1_obs_group_id and l.concept_id =  @c_pih_3064
@@ -607,13 +606,12 @@ set t.diagnosis_1_primary = if(value_coded = @c_pih_7534,1, 0)
 ;
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_2_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 1)
-set diagnosis_2_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 1);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_2_obs_group_id and l.concept_id =  @c_pih_3064
@@ -634,13 +632,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_2_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_3_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 2)
-set diagnosis_3_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 2);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_3_obs_group_id and l.concept_id =  @c_pih_3064
@@ -661,13 +658,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_3_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_4_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 3)
-set diagnosis_4_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 3);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_4_obs_group_id and l.concept_id =  @c_pih_3064
@@ -688,13 +684,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_4_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_5_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 4)
-set diagnosis_5_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 4);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_5_obs_group_id and l.concept_id =  @c_pih_3064
@@ -715,13 +710,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_5_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_6_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 5)
-set diagnosis_6_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 5);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_6_obs_group_id and l.concept_id =  @c_pih_3064
@@ -742,13 +736,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_6_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_7_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 6)
-set diagnosis_7_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 6);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_7_obs_group_id and l.concept_id =  @c_pih_3064
@@ -769,13 +762,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_7_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_8_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 7)
-set diagnosis_8_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 7);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_8_obs_group_id and l.concept_id =  @c_pih_3064
@@ -796,13 +788,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_8_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_9_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 8)
-set diagnosis_9_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 8);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_9_obs_group_id and l.concept_id =  @c_pih_3064
@@ -823,13 +814,12 @@ inner join temp_dx_dup tdd on tdd.obs_id = l.obs_id
 set t.diagnosis_9_primary = if(value_coded = @c_pih_7534,1, 0);
 
 set @c_pih_7539 = concept_from_mapping('PIH','7539');
-update temp_delivery t 
-inner join temp_dx tdx on tdx.obs_id = 
+update temp_delivery t
+set diagnosis_10_obs_group_id =
 	(select obs_id from temp_dx_dup tdd
 	where tdd.encounter_id = t.encounter_id
 	and tdd.concept_id = @c_pih_7539 
-	order by tdd.obs_id limit 1 offset 9)
-set diagnosis_10_obs_group_id = tdx.obs_id;	
+	order by tdd.obs_id limit 1 offset 9);	
 set @c_pih_3064 = concept_from_mapping('PIH','3064');
 update temp_delivery t
 inner join temp_dx_latest l on l.obs_group_id = t.diagnosis_10_obs_group_id and l.concept_id =  @c_pih_3064
