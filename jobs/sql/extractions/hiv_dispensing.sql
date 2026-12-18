@@ -330,7 +330,8 @@ inner join temp_obs o on o.obs_id = l.obs_id
 set tms_1_quantity = o.value_numeric;
 
 -- INH 1 and INH 2: each encounter's first and second INH obs, found once per encounter
--- and then joined, not looked up in the join condition (P4)
+-- and then joined, not looked up in the join condition (P4). One statement each:
+-- MySQL can't read a temporary table twice in one statement.
 set @c_pih_1535 = concept_from_mapping('PIH','1535');
 set @c_pih_656 = concept_from_mapping('PIH','656');
 DROP TEMPORARY TABLE IF EXISTS temp_inh_obs;
@@ -342,13 +343,16 @@ select t.encounter_id,
 	and o2.value_coded = @c_pih_656
 	order by o2.obs_datetime asc, o2.obs_id asc
 	limit 1 offset 0) as inh_1_obs_id,
+	null as inh_2_obs_id
+from temp_HIV_dispensing t;
+
+update temp_inh_obs i set i.inh_2_obs_id =
 	(select obs_id from temp_obs2 o2
-	where o2.encounter_id = t.encounter_id
+	where o2.encounter_id = i.encounter_id
 	and o2.concept_id  = @c_pih_1535
 	and o2.value_coded = @c_pih_656
 	order by o2.obs_datetime asc, o2.obs_id asc
-	limit 1 offset 1) as inh_2_obs_id
-from temp_HIV_dispensing t;
+	limit 1 offset 1);
 
 -- INH 1
 update temp_HIV_dispensing t
