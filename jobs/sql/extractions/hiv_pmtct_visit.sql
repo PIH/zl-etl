@@ -509,8 +509,16 @@ SET @relationship = CONCEPT_FROM_MAPPING('PIH', '13265');
 SET @first_name = CONCEPT_FROM_MAPPING('PIH', 'FIRST NAME');
 SET @last_name = CONCEPT_FROM_MAPPING('PIH', 'LAST NAME');
 SET @phone = CONCEPT_FROM_MAPPING('PIH', 'TELEPHONE NUMBER OF CONTACT');
-UPDATE temp_hiv_pmtct_visit t SET has_provided_contact = (SELECT 1 FROM temp_obs o WHERE voided = 0 AND o.encounter_id = t.encounter_id AND 
-o.concept_id IN (@relationship, @first_name, @last_name, @phone) GROUP BY o.encounter_id); 
+-- the encounters with any contact obs, found once and then joined, not a grouped subquery per row:
+-- that ran for hours on 5.6 once temp_obs held all the encounters' obs
+DROP TEMPORARY TABLE IF EXISTS temp_pmtct_contacts;
+CREATE TEMPORARY TABLE temp_pmtct_contacts (encounter_id INT(11), INDEX (encounter_id))
+SELECT DISTINCT encounter_id FROM temp_obs
+WHERE voided = 0 AND concept_id IN (@relationship, @first_name, @last_name, @phone);
+
+UPDATE temp_hiv_pmtct_visit t
+INNER JOIN temp_pmtct_contacts c ON c.encounter_id = t.encounter_id
+SET t.has_provided_contact = 1;
 
 
 -- tb screening date
