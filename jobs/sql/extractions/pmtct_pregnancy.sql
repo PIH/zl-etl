@@ -25,7 +25,7 @@ has_birthplan                   BIT,
 is_active_on_art                BIT,
 pmtct_enrollment_date           DATE,
 transfer_status                 BIT,
-cd4_count_assessed_obs          FLOAT,
+cd4_count_assessed_obs          INT,
 cd4_count_assessed              DOUBLE,
 health_facility                 VARCHAR(255),
 post_test_counseling_date_latest_obs INT,
@@ -70,7 +70,7 @@ INSERT INTO temp_pmtct_followup_arv_date_encounter_obsid (patient_id, encounter_
 SELECT patient_id, encounter_id FROM encounter WHERE 
 encounter_type = @followup_pmtct_encounter AND voided = 0 GROUP BY encounter_id;
 SET @art_start_date_concept_id = CONCEPT_FROM_MAPPING('CIEL', '159599');
-UPDATE temp_pmtct_followup_arv_date_encounter_obsid t SET arv_date_obs_id = (SELECT obs_id FROM obs o WHERE voided = 0 AND o.encounter_id = t.encounter_id AND concept_id = @art_start_date_concept_id);
+UPDATE temp_pmtct_followup_arv_date_encounter_obsid t SET arv_date_obs_id = (SELECT obs_id FROM obs o WHERE voided = 0 AND o.encounter_id = t.encounter_id AND concept_id = @art_start_date_concept_id ORDER BY obs_id DESC LIMIT 1);
 
 DROP TEMPORARY TABLE IF EXISTS temp_pmtct_followup_encounter;
 CREATE TEMPORARY TABLE temp_pmtct_followup_encounter(
@@ -100,7 +100,7 @@ UPDATE temp_pmtct_pregnancy SET age_at_pregnancy_cat =  CASE
                                                     WHEN age_at_pregnancy BETWEEN 35 AND 39 THEN "Group 5"
                                                     WHEN age_at_pregnancy BETWEEN 40 AND 44 THEN "Group 6"
                                                     WHEN age_at_pregnancy BETWEEN 45 AND 49 THEN "Group 7"
-                                                    WHEN age_at_pregnancy > 50 THEN "Group 7"
+                                                    WHEN age_at_pregnancy >= 50 THEN "Group 7"
                                                     WHEN age_at_pregnancy IS NULL THEN "Group 10"
                                                     END;
  
@@ -164,51 +164,6 @@ UPDATE temp_pmtct_pregnancy t SET post_test_counseling_date = VALUE_DATETIME(t.p
 SET @hiv_known_before_current_pregnancy_concept_id = CONCEPT_FROM_MAPPING('PIH', 13955);
 UPDATE temp_pmtct_pregnancy t SET hiv_known_before_current_pregnancy_latest_obs = LATESTOBS(t.patient_id, @hiv_known_before_current_pregnancy_concept_id, t.start_date);
 UPDATE temp_pmtct_pregnancy t SET hiv_known_before_current_pregnancy = VALUE_CODED_AS_BOOLEAN(hiv_known_before_current_pregnancy_latest_obs);
-
-/*
-## indexes
-## This is based on the date when the pregnancy per woman is reported
--- index asc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_asc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_asc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date ASC
-        ) index_ascending );
-
--- index desc
-DROP TEMPORARY TABLE IF EXISTS temp_pmtct_pregnancy_index_desc;
-CREATE TEMPORARY TABLE temp_pmtct_pregnancy_index_desc
-(
-    SELECT
-            patient_id,
-            pmtct_enrollment_date,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            patient_id,
-            pmtct_enrollment_date,
-            @u:= patient_id
-      FROM temp_pmtct_pregnancy,
-        (SELECT @r:= 1) AS r,
-        (SELECT @u:= 0) AS u
-      ORDER BY patient_id, pmtct_enrollment_date DESC
-        ) index_descending );
-
-UPDATE temp_pmtct_pregnancy t SET index_asc = (SELECT index_asc FROM temp_pmtct_pregnancy_index_asc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-UPDATE temp_pmtct_pregnancy t SET index_desc = (SELECT index_desc FROM temp_pmtct_pregnancy_index_desc tp WHERE tp.patient_id = t.patient_id AND tp.pmtct_enrollment_date = t.pmtct_enrollment_date);
-*/
 
 ## final query
 SELECT 

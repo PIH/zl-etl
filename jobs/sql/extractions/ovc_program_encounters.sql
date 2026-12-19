@@ -102,23 +102,43 @@ AND e.voided = 0 GROUP BY encounter_id
 UPDATE ovc_encounters ovc SET services = (SELECT GROUP_CONCAT(CONCEPT_NAME(value_coded, 'en') ORDER BY o.obs_id) FROM obs o WHERE
 ovc.encounter_id = o.encounter_id AND o. concept_id = CONCEPT_FROM_MAPPING('PIH', 'Service or program') AND o.voided = 0);
 
-# other service or program
-UPDATE ovc_encounters ovc JOIN obs o ON ovc.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Service or program non-coded')
+# each question's latest entered obs in the encounter (highest obs_id), so the UPDATEs below match one row (P10)
+SET @other_services = CONCEPT_FROM_MAPPING('PIH', 'Service or program non-coded');
+SET @hiv_status = CONCEPT_FROM_MAPPING('CIEL', '1169');
+SET @hiv_test_date = CONCEPT_FROM_MAPPING('PIH', 'HIV TEST DATE');
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_latest_obs;
+CREATE TEMPORARY TABLE temp_ovc_latest_obs (encounter_id INT, concept_id INT, obs_id INT, INDEX (encounter_id, concept_id))
+SELECT o.encounter_id, o.concept_id, MAX(o.obs_id) AS obs_id
+FROM obs o INNER JOIN ovc_encounters ovc ON ovc.encounter_id = o.encounter_id
+WHERE o.concept_id IN (@other_services, @hiv_status, @hiv_test_date)
 AND o.voided = 0
+GROUP BY o.encounter_id, o.concept_id;
+
+# other service or program
+UPDATE ovc_encounters ovc JOIN temp_ovc_latest_obs l ON l.encounter_id = ovc.encounter_id AND l.concept_id = @other_services
+JOIN obs o ON o.obs_id = l.obs_id
 SET other_services = o.value_text;
 
 # HIV STATUS
-UPDATE ovc_encounters ovc JOIN obs o ON ovc.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '1169')
-AND o.voided = 0
+UPDATE ovc_encounters ovc JOIN temp_ovc_latest_obs l ON l.encounter_id = ovc.encounter_id AND l.concept_id = @hiv_status
+JOIN obs o ON o.obs_id = l.obs_id
 SET hiv_status = CONCEPT_NAME(value_coded, 'en');
 
 # Hiv test date
-UPDATE ovc_encounters ovc JOIN obs o ON ovc.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'HIV TEST DATE')
-AND o.voided = 0
+UPDATE ovc_encounters ovc JOIN temp_ovc_latest_obs l ON l.encounter_id = ovc.encounter_id AND l.concept_id = @hiv_test_date
+JOIN obs o ON o.obs_id = l.obs_id
 SET hiv_test_date = DATE(value_datetime);
 
 # join encounters and completed ovc programs
-UPDATE ovc_encounters e INNER JOIN temp_ovc_patient_program tp ON person_id = patient_id AND e.encounter_date BETWEEN tp.date_enrolled AND tp.date_completed
+# an encounter within several programs takes the latest entered one (highest patient_program_id) (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_encounter_program;
+CREATE TEMPORARY TABLE temp_ovc_encounter_program (encounter_id INT, patient_program_id INT, INDEX (encounter_id))
+SELECT e.encounter_id, MAX(tp.patient_program_id) AS patient_program_id
+FROM ovc_encounters e INNER JOIN temp_ovc_patient_program tp ON person_id = patient_id AND e.encounter_date BETWEEN tp.date_enrolled AND tp.date_completed
+GROUP BY e.encounter_id;
+
+UPDATE ovc_encounters e INNER JOIN temp_ovc_encounter_program ep ON ep.encounter_id = e.encounter_id
+INNER JOIN temp_ovc_patient_program tp ON tp.patient_program_id = ep.patient_program_id
 SET e.patient_program_id = tp.patient_program_id,
 	e.ovc_program_enrollment_date = tp.date_enrolled,
     e.ovc_program_completion_date = tp.date_completed,
@@ -126,7 +146,15 @@ SET e.patient_program_id = tp.patient_program_id,
     e.program_outcome = CONCEPT_NAME(tp.outcome_concept_id, 'en');
 
 # join ovc encounters and active ovc programs
-UPDATE ovc_encounters e INNER JOIN temp_ovc_patient_program tp ON person_id = patient_id AND e.encounter_date >= tp.date_enrolled AND tp.date_completed IS NULL AND e.ovc_program_enrollment_date IS NULL
+# an encounter after several active programs' enrollment takes the latest entered one (highest patient_program_id) (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_ovc_encounter_active_program;
+CREATE TEMPORARY TABLE temp_ovc_encounter_active_program (encounter_id INT, patient_program_id INT, INDEX (encounter_id))
+SELECT e.encounter_id, MAX(tp.patient_program_id) AS patient_program_id
+FROM ovc_encounters e INNER JOIN temp_ovc_patient_program tp ON person_id = patient_id AND e.encounter_date >= tp.date_enrolled AND tp.date_completed IS NULL AND e.ovc_program_enrollment_date IS NULL
+GROUP BY e.encounter_id;
+
+UPDATE ovc_encounters e INNER JOIN temp_ovc_encounter_active_program ep ON ep.encounter_id = e.encounter_id
+INNER JOIN temp_ovc_patient_program tp ON tp.patient_program_id = ep.patient_program_id
 SET e.patient_program_id = tp.patient_program_id,
 	e.ovc_program_enrollment_date = tp.date_enrolled,
     e.location_id = tp.location_id;

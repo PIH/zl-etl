@@ -90,25 +90,8 @@ set t.visit_location = u.location_name,
     t.site = u.location_name;
 
 -- provider
-drop temporary table if exists temp_providers;
-create temporary table temp_providers
-(
-    provider_id   int(11),
-    provider_name text
-);
-
-
-insert into temp_providers (provider_id) 
-select distinct creator from chemo_encounters;
-
-create index temp_providers_ui on temp_providers (provider_id);
-
-update temp_providers
-set provider_name = person_name_of_user(provider_id);
-
 update chemo_encounters t
-inner join temp_providers u on u.provider_id = t.creator
-set t.provider_name = u.provider_name;
+set t.provider_name = provider(t.encounter_id);
 
 -- clinical observations
 

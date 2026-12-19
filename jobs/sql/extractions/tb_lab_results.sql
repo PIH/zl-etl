@@ -45,21 +45,28 @@ SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'smear', 'performed', 
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
 
 # specimen collection date estimated
-UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', '11781')
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT'))
+set @c_pih_11781 = concept_from_mapping('PIH','11781');
+set @c_pih_tuberculosis_smear_result = concept_from_mapping('PIH','TUBERCULOSIS SMEAR RESULT');
+UPDATE temp_tb_smear_results tbs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_11781
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculosis_smear_result)
+    GROUP BY encounter_id) l ON l.encounter_id = tbs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.sample_taken_date_estimated =  CONCEPT_NAME(o.value_coded , 'en');
 
 # test result status
-UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id=o.encounter_id AND o.person_id = tbs.patient_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT')
+UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.obs_id = tbs.obs_id -- the row's own result obs (P10)
     SET tbs.test_result_text = CONCEPT_NAME(o.value_coded, 'en');
 
 # test result date
 -- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
 SET @date_of_lab_test = CONCEPT_FROM_MAPPING('PIH', 'DATE OF LABORATORY TEST');
 SET @date_of_test_results = CONCEPT_FROM_MAPPING('PIH', 'Date of test results');
-UPDATE temp_tb_smear_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
+set @c_pih_tuberculosis_smear_result = concept_from_mapping('PIH','TUBERCULOSIS SMEAR RESULT');
+UPDATE temp_tb_smear_results tbs INNER JOIN (SELECT encounter_id, person_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0
     AND concept_id IN (@date_of_lab_test, @date_of_test_results)
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT'))
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculosis_smear_result)
+    GROUP BY encounter_id, person_id) l ON l.encounter_id = tbs.encounter_id AND l.person_id = tbs.patient_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.test_result_date = DATE(o.value_datetime);
 
 ### Culture
@@ -92,18 +99,25 @@ SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'culture', 'performed'
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
 
 # specimen collection date estimated
-UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', '11781')
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT'))
+set @c_pih_11781 = concept_from_mapping('PIH','11781');
+set @c_pih_tuberculosis_culture_result = concept_from_mapping('PIH','TUBERCULOSIS CULTURE RESULT');
+UPDATE temp_tb_culture_results tbs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_11781
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculosis_culture_result)
+    GROUP BY encounter_id) l ON l.encounter_id = tbs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.sample_taken_date_estimated =  CONCEPT_NAME(o.value_coded , 'en');
 
 # test result status
-UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id=o.encounter_id AND o.person_id = tbs.patient_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT')
+UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.obs_id = tbs.obs_id -- the row's own result obs (P10)
     SET tbs.test_result_text = CONCEPT_NAME(o.value_coded, 'en');
 
 # test result date
-UPDATE temp_tb_culture_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
+set @c_pih_tuberculosis_culture_result = concept_from_mapping('PIH','TUBERCULOSIS CULTURE RESULT');
+UPDATE temp_tb_culture_results tbs INNER JOIN (SELECT encounter_id, person_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0
     AND concept_id IN (@date_of_lab_test, @date_of_test_results)
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT'))
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculosis_culture_result)
+    GROUP BY encounter_id, person_id) l ON l.encounter_id = tbs.encounter_id AND l.person_id = tbs.patient_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.test_result_date = DATE(o.value_datetime);
 
 ### genXpert
@@ -140,18 +154,25 @@ UPDATE temp_tb_genxpert_results tbs INNER JOIN encounter e ON e.voided = 0 AND t
     SET tbs.specimen_collection_date = DATE(e.encounter_datetime);
 
 # specimen collection date estimated
-UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', '11781')
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202'))
+set @c_pih_11781 = concept_from_mapping('PIH','11781');
+set @c_ciel_162202 = concept_from_mapping('CIEL','162202');
+UPDATE temp_tb_genxpert_results tbs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_11781
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_ciel_162202)
+    GROUP BY encounter_id) l ON l.encounter_id = tbs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.sample_taken_date_estimated =  CONCEPT_NAME(o.value_coded , 'en');
 
 # test result status
-UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id=o.encounter_id AND o.person_id = tbs.patient_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202')
+UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.obs_id = tbs.obs_id -- the row's own result obs (P10)
     SET tbs.test_result_text = CONCEPT_NAME(o.value_coded, 'en');
 
 # test result date
-UPDATE temp_tb_genxpert_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
+set @c_ciel_162202 = concept_from_mapping('CIEL','162202');
+UPDATE temp_tb_genxpert_results tbs INNER JOIN (SELECT encounter_id, person_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0
     AND concept_id IN (@date_of_lab_test, @date_of_test_results)
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '162202'))
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_ciel_162202)
+    GROUP BY encounter_id, person_id) l ON l.encounter_id = tbs.encounter_id AND l.person_id = tbs.patient_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.test_result_date = DATE(o.value_datetime);
 
 ## tb skin test
@@ -184,22 +205,32 @@ SELECT person_id, encounter_id, DATE(obs_datetime), 'tb', 'skin test', 'performe
     concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST');
 
 # specimen collection date estimated
-UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', '11781')
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST'))
+set @c_pih_11781 = concept_from_mapping('PIH','11781');
+set @c_pih_tuberculin_skin_test = concept_from_mapping('PIH','TUBERCULIN SKIN TEST');
+UPDATE temp_tb_skin_results tbs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_11781
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculin_skin_test)
+    GROUP BY encounter_id) l ON l.encounter_id = tbs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.sample_taken_date_estimated =  CONCEPT_NAME(o.value_coded , 'en');
 
 # test result status
-UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id=o.encounter_id AND o.person_id = tbs.patient_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'PPD qualitative')
+set @c_pih_ppd_qualitative = concept_from_mapping('PIH','PPD qualitative');
+UPDATE temp_tb_skin_results tbs INNER JOIN (SELECT encounter_id, person_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_ppd_qualitative
+    GROUP BY encounter_id, person_id) l ON l.encounter_id = tbs.encounter_id AND l.person_id = tbs.patient_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.test_result_text = CONCEPT_NAME(o.value_coded, 'en');
 
 # test result status
-UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id=o.encounter_id AND o.person_id = tbs.patient_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST')
+UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.obs_id = tbs.obs_id -- the row's own result obs (P10)
     SET tbs.test_result_numeric = o.value_numeric;
 
 # test result date
-UPDATE temp_tb_skin_results tbs INNER JOIN obs o ON o.voided = 0 AND tbs.encounter_id = o.encounter_id AND o.person_id = tbs.patient_id
+set @c_pih_tuberculin_skin_test = concept_from_mapping('PIH','TUBERCULIN SKIN TEST');
+UPDATE temp_tb_skin_results tbs INNER JOIN (SELECT encounter_id, person_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0
     AND concept_id IN (@date_of_lab_test, @date_of_test_results)
-    AND o.encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULIN SKIN TEST'))
+    AND encounter_id IN (SELECT encounter_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_tuberculin_skin_test)
+    GROUP BY encounter_id, person_id) l ON l.encounter_id = tbs.encounter_id AND l.person_id = tbs.patient_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET tbs.test_result_date = DATE(o.value_datetime);
 
 ### Test not performed. Entered via the lab order/results app
@@ -231,7 +262,10 @@ INSERT INTO temp_reason_no_smear(patient_id, encounter_id, specimen_collection_d
 SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'smear', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
     ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS SMEAR RESULT');
 
-UPDATE temp_reason_no_smear trs INNER JOIN obs o ON o.voided = 0 AND trs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Date of test results')
+set @c_pih_date_of_test_results = concept_from_mapping('PIH','Date of test results');
+UPDATE temp_reason_no_smear trs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_date_of_test_results
+    GROUP BY encounter_id) l ON l.encounter_id = trs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET test_result_date = DATE(o.value_datetime);
 
 ### culture
@@ -262,7 +296,10 @@ INSERT INTO temp_reason_no_culture(patient_id, encounter_id, specimen_collection
 SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_number, 'tb', 'culture', 'not performed', CONCEPT_NAME(value_coded, 'en'), o.date_created, o.creator, o.obs_id FROM obs o INNER JOIN orders ord on o.order_id = ord.order_id WHERE o.voided = 0 AND
     ord.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165182') AND ord.fulfiller_status LIKE '%EXCEPTION%' AND ord.concept_id = CONCEPT_FROM_MAPPING('PIH', 'TUBERCULOSIS CULTURE RESULT');
 
-UPDATE temp_reason_no_culture trs INNER JOIN obs o ON o.voided = 0 AND trs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Date of test results')
+set @c_pih_date_of_test_results = concept_from_mapping('PIH','Date of test results');
+UPDATE temp_reason_no_culture trs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_date_of_test_results
+    GROUP BY encounter_id) l ON l.encounter_id = trs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET test_result_date = DATE(o.value_datetime);
 
 ### genxpert
@@ -296,7 +333,10 @@ SELECT person_id, o.encounter_id, DATE(obs_datetime), ord.order_id, ord.order_nu
 UPDATE temp_reason_no_genxpert trs INNER JOIN encounter e ON e.voided = 0 AND trs.encounter_id = e.encounter_id
     SET specimen_collection_date = DATE(e.encounter_datetime);
 
-UPDATE temp_reason_no_genxpert trs INNER JOIN obs o ON o.voided = 0 AND trs.encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Date of test results')
+set @c_pih_date_of_test_results = concept_from_mapping('PIH','Date of test results');
+UPDATE temp_reason_no_genxpert trs INNER JOIN (SELECT encounter_id, MAX(obs_id) AS obs_id FROM obs WHERE voided = 0 AND concept_id = @c_pih_date_of_test_results
+    GROUP BY encounter_id) l ON l.encounter_id = trs.encounter_id
+    INNER JOIN obs o ON o.obs_id = l.obs_id
     SET test_result_date = DATE(o.value_datetime);
 
 ### compile final results   

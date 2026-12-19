@@ -50,6 +50,25 @@ select p.patient_id, patient_identifier(p.patient_id, @emr_identifier_type)
 from (select distinct patient_id from encounter
       where voided = 0 and encounter_type = @consult_type_id) p;
 
+-- the latest entered obs (highest obs_id) of each question per encounter
+drop temporary table if exists temp_consult_obs_latest;
+create temporary table temp_consult_obs_latest
+(
+ encounter_id int(11),
+ concept_id   int(11),
+ obs_id       int(11) primary key
+);
+insert into temp_consult_obs_latest
+select o.encounter_id, o.concept_id, max(o.obs_id)
+from encounter e
+inner join obs o on o.encounter_id = e.encounter_id
+where e.voided = 0
+  and e.encounter_type = @consult_type_id
+  and o.voided = 0
+  and o.concept_id in (@trauma, @trauma_type, @return_visit_date, @disposition,
+                       @location_within, @location_out, @adm_location)
+group by o.encounter_id, o.concept_id;
+
 -- obs values collapsed to one row per encounter
 drop temporary table if exists temp_consult_obs;
 create temporary table temp_consult_obs
@@ -74,13 +93,8 @@ select o.encounter_id,
        max(case when o.concept_id = @location_within   then location_name(o.value_text) end),
        max(case when o.concept_id = @location_out      then concept_name(o.value_coded, @locale) end),
        max(case when o.concept_id = @adm_location      then location_name(o.value_text) end)
-from encounter e
-inner join obs o on o.encounter_id = e.encounter_id
-where e.voided = 0
-  and e.encounter_type = @consult_type_id
-  and o.voided = 0
-  and o.concept_id in (@trauma, @trauma_type, @return_visit_date, @disposition,
-                       @location_within, @location_out, @adm_location)
+from temp_consult_obs_latest l
+inner join obs o on o.obs_id = l.obs_id
 group by o.encounter_id;
 
 -- ---------------------------------------------------------------

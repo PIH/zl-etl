@@ -109,7 +109,11 @@ update temp_echo set peripartum_cardiomyopathy_diagnosis =  IF(obs_single_value_
 update temp_echo set ischemic_cardiomyopathy_diagnosis = IF(obs_single_value_coded(encounter_id, 'PIH','3064', 'CIEL','139529') is not null, 1, 0);
 
 -- study_results_changed_treatment_plan
-update temp_echo t left join obs o on t.encounter_id = o.encounter_id and o.concept_id = concept_from_mapping('PIH','13594') and o.voided = 0
+-- the latest entered obs (highest obs_id) if there is more than one
+set @c_pih_13594 = concept_from_mapping('PIH','13594');
+update temp_echo t left join (select encounter_id, max(obs_id) as obs_id from obs
+	where concept_id = @c_pih_13594 and voided = 0
+	group by encounter_id) o on t.encounter_id = o.encounter_id
 set study_results_changed_treatment_plan = value_coded_as_boolean(o.obs_id);
 
 -- study_results_changed_treatment_plan_comment 

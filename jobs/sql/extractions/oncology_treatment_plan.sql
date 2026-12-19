@@ -3,7 +3,7 @@ SELECT program_id  INTO @prog_id FROM program p WHERE uuid='5bdbf9f6-690c-11e8-a
 SET @partition = '${partitionNum}';
 
 
-DROP TABLE IF EXISTS oncology_treatment_plan;
+DROP TEMPORARY TABLE IF EXISTS oncology_treatment_plan;
 CREATE TEMPORARY TABLE oncology_treatment_plan (
 patient_id int,
 emr_id varchar(50),
@@ -46,27 +46,41 @@ set t.encounter_location = ls.location_name,
     t.site = ls.site;
 
 
--- Cancer Stage
-UPDATE oncology_treatment_plan oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','10373')
+SET @cancer_stage = concept_from_mapping('PIH','10373');
+SET @plan_details = concept_from_mapping('PIH','2881');
+
+-- each question's latest entered obs in the encounter (highest obs_id), so each UPDATE below matches one row (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_onc_plan_obs;
+CREATE TEMPORARY TABLE temp_onc_plan_obs (encounter_id int, concept_id int, obs_id int, index (encounter_id, concept_id))
+SELECT o.encounter_id, o.concept_id, max(o.obs_id) AS obs_id
+FROM obs o
+INNER JOIN oncology_treatment_plan oi ON o.encounter_id =oi.encounter_id
+WHERE o.concept_id in (@cancer_stage, @plan_details)
 AND o.voided =0
+GROUP BY o.encounter_id, o.concept_id;
+
+-- Cancer Stage
+UPDATE oncology_treatment_plan oi INNER JOIN temp_onc_plan_obs l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = @cancer_stage
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET cancer_stage= value_coded_name(o.obs_id,'en');
 
 
 -- plan_details
-UPDATE oncology_treatment_plan oi INNER JOIN obs o 
-ON o.encounter_id =oi.encounter_id
-AND o.concept_id = concept_from_mapping('PIH','2881')
-AND o.voided =0
+UPDATE oncology_treatment_plan oi INNER JOIN temp_onc_plan_obs l
+ON l.encounter_id =oi.encounter_id
+AND l.concept_id = @plan_details
+INNER JOIN obs o ON o.obs_id = l.obs_id
 SET plan_details= o.value_text;
 
-DROP TABLE IF EXISTS p_date_enrolled;
+DROP TEMPORARY TABLE IF EXISTS p_date_enrolled;
 CREATE TEMPORARY TABLE p_date_enrolled
 SELECT max(date_enrolled) date_enrolled, patient_id
 FROM patient_program pp 
 WHERE program_id = @prog_id
 AND date_completed IS NULL 
+AND voided = 0
 GROUP BY patient_id;
 
 UPDATE oncology_treatment_plan oi INNER JOIN p_date_enrolled pd 

@@ -39,7 +39,8 @@ CREATE TEMPORARY TABLE temp_vitals
 insert into temp_vitals(patient_id, encounter_id, visit_id, encounter_datetime, date_entered, creator, encounter_location_id)   
 select e.patient_id,  e.encounter_id, e.visit_id, e.encounter_datetime, e.date_created, e.creator, e.location_id  from encounter e
 where e.encounter_type = @vitals_encounter
-and e.voided = 0;
+and e.voided = 0
+order by e.encounter_id;
 
 create index temp_vitals_ei on temp_vitals(encounter_id);
 
@@ -62,9 +63,18 @@ update temp_vitals tv
 inner join temp_identifiers ti on ti.patient_id = tv.patient_id
 set tv.emr_id = ti.emr_id;
 
--- provider name
+-- provider name: the encounter's first provider (lowest encounter_provider_id) (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_first_provider;
+CREATE TEMPORARY TABLE temp_first_provider (encounter_id int primary key, encounter_provider_id int)
+select ep.encounter_id, min(ep.encounter_provider_id) as encounter_provider_id
+from encounter_provider ep
+inner join temp_vitals t on t.encounter_id = ep.encounter_id
+where ep.voided = 0
+group by ep.encounter_id;
+
 update temp_vitals tv 
-inner join encounter_provider ep on ep.encounter_id  = tv.encounter_id and ep.voided = 0
+inner join temp_first_provider fp on fp.encounter_id = tv.encounter_id
+inner join encounter_provider ep on ep.encounter_provider_id = fp.encounter_provider_id
 set tv.encounter_provider_id = ep.provider_id ;
 
 DROP TEMPORARY TABLE IF EXISTS temp_providers;
@@ -154,6 +164,15 @@ and o.concept_id in (
 @cc);
 
 create index temp_obs_concept_id on temp_obs(encounter_id,concept_id);
+
+-- keep only the latest obs (highest obs_id) of each concept in an encounter, so each update below matches one row (P10)
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest;
+create temporary table temp_obs_latest (obs_id int primary key)
+select max(obs_id) as obs_id from temp_obs group by encounter_id, concept_id;
+
+delete o from temp_obs o
+left outer join temp_obs_latest l on l.obs_id = o.obs_id
+where l.obs_id is null;
    
 -- weight   
 UPDATE temp_vitals t
@@ -223,66 +242,6 @@ inner join temp_obs o ON t.encounter_id = o.encounter_id
         AND o.concept_id = @cc 
 SET chief_complaint = o.value_text;
 
--- The indexes are calculated using the ecnounter_date
-/*
-### index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_vitals_index_asc;
-CREATE TEMPORARY TABLE temp_vitals_index_asc
-(
-    SELECT
-            all_vitals_id,
-    		emr_id,
-            encounter_datetime,
-            date_entered,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = emr_id, @r + 1,1) index_asc,
-            encounter_datetime,
-            date_entered,
-            all_vitals_id,
-            emr_id,
-            @u:= emr_id
-      FROM temp_vitals,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY emr_id, encounter_datetime ASC, date_entered ASC
-        ) index_ascending );
-
-create index temp_vitals_index_asc_avi on temp_vitals_index_asc(all_vitals_id);
-
-update temp_vitals t
-inner join temp_vitals_index_asc tvia on tvia.all_vitals_id = t.all_vitals_id
-set t.index_asc = tvia.index_asc;
-
-### index descending
-DROP TEMPORARY TABLE IF EXISTS temp_vitals_index_desc;
-CREATE TEMPORARY TABLE temp_vitals_index_desc
-(
-    SELECT
-            all_vitals_id,
-    		emr_id,
-            encounter_datetime,
-            date_entered,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = emr_id, @r + 1,1) index_desc,
-            encounter_datetime,
-            date_entered,
-            all_vitals_id,
-            emr_id,
-            @u:= emr_id
-      FROM temp_vitals,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY emr_id, encounter_datetime desc, date_entered desc
-        ) index_descending );
-
-create index temp_vitals_index_desc_avi on temp_vitals_index_desc(all_vitals_id);
-
-update temp_vitals t
-inner join temp_vitals_index_desc tvid on tvid.all_vitals_id = t.all_vitals_id
-set t.index_desc = tvid.index_desc;
-*/
 select
 	all_vitals_id,
 	emr_id ,

@@ -39,6 +39,7 @@ CREATE TEMPORARY TABLE temp_covid_discharge
 	other_medications			     	TEXT
 );
 -- insert into temp_covid_encounters
+set @et_covid_discharge = ENCOUNTER_TYPE('COVID-19 Discharge');
 INSERT INTO temp_covid_discharge
 (
 	encounter_id,
@@ -61,7 +62,7 @@ FROM
 	encounter
 WHERE
 	voided = 0
-	AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Discharge'));
+	AND encounter_type IN (@et_covid_discharge);
 
 UPDATE temp_covid_discharge tc LEFT JOIN encounter_type et ON tc.encounter_type_id = et.encounter_type_id
 SET encounter_type = et.name;

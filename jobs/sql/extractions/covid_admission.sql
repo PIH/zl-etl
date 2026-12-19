@@ -52,6 +52,7 @@ CREATE TEMPORARY TABLE temp_covid_admission_encounter
 );
 
 -- insert into temp_covid_admission_encounter
+set @et_covid_admission = encounter_type('COVID-19 Admission');
 INSERT INTO temp_covid_admission_encounter
 (
 	encounter_id,
@@ -70,7 +71,7 @@ FROM
 	encounter
 WHERE
 	voided = 0
-	AND encounter_type in (encounter_type('COVID-19 Admission'));
+	AND encounter_type in (@et_covid_admission);
 
 -- Delete test patients
 DELETE FROM temp_covid_admission_encounter

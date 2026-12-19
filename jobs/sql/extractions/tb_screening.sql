@@ -67,51 +67,72 @@ and o.concept_id in (
 
 create index temp_obs_ci1 on temp_obs(encounter_id,value_coded);
 create index temp_obs_ci2 on temp_obs(encounter_id,concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+-- latest entered obs (highest obs_id) per encounter and symptom answer, and per encounter and question
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest_answer;
+create temporary table temp_obs_latest_answer
+select encounter_id, value_coded, max(obs_id) as obs_id from temp_obs group by encounter_id, value_coded;
+create index temp_obs_latest_answer_ev on temp_obs_latest_answer(encounter_id,value_coded);
+
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest;
+create temporary table temp_obs_latest
+select encounter_id, concept_id, max(obs_id) as obs_id from temp_obs group by encounter_id, concept_id;
+create index temp_obs_latest_ec on temp_obs_latest(encounter_id,concept_id);
 
 -- update answer of each of the screening questions by bringing in the symptom/answer (fever, weight loss etc...)
 -- and update the temp table column based on whether the obs question was symptom question was present or absent
 set @feverResult = CONCEPT_FROM_MAPPING('PIH', '11565');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @feverResult
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @feverResult
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET fever_result_concept =o.concept_id;
 
 set @weightLoss = CONCEPT_FROM_MAPPING('PIH', '11566');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @weightLoss
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @weightLoss
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET weight_loss_result_concept =o.concept_id;
 
 set @coughResult = CONCEPT_FROM_MAPPING('PIH', '11567');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @coughResult
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @coughResult
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET cough_result_concept =o.concept_id;
 
 set @contactResult = CONCEPT_FROM_MAPPING('PIH', '11568');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @contactResult
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @contactResult
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET tb_contact_result_concept =o.concept_id;
 
 set @lymphPain = CONCEPT_FROM_MAPPING('PIH', '11569');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded =@lymphPain
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @lymphPain
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET lymph_pain_result_concept =o.concept_id;
 
 set @bloodyCough = CONCEPT_FROM_MAPPING('PIH', '970');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @bloodyCough 
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @bloodyCough
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET bloody_cough_result_concept =o.concept_id;
 
 set @dyspnea = CONCEPT_FROM_MAPPING('PIH', '5960');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @dyspnea
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @dyspnea
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET dyspnea_result_concept =o.concept_id;
 
 set @chestPain = CONCEPT_FROM_MAPPING('PIH', '136');
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.value_coded = @chestPain
+INNER JOIN temp_obs_latest_answer l ON t.encounter_id = l.encounter_id AND l.value_coded = @chestPain
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET chest_pain_result_concept =o.concept_id;
 
 UPDATE temp_TB_screening t
-INNER JOIN temp_obs o ON t.encounter_id = o.encounter_id AND o.concept_id = @tbScreeningResult
+INNER JOIN temp_obs_latest l ON t.encounter_id = l.encounter_id AND l.concept_id = @tbScreeningResult
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET tb_screening = if(o.value_coded = @positive, '1',
 					if(o.value_coded =  @negative,'0',null));
 

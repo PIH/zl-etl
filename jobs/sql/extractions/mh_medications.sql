@@ -42,6 +42,7 @@ WHERE o.voided =0;
 create index temp_obs_c1 on temp_obs(encounter_id, concept_id);
 create index temp_obs_c2 on temp_obs(obs_group_id, concept_id);
 
+set @c_pih_10742 = concept_from_mapping('PIH','10742');
 INSERT INTO all_mh_medications(patient_id,emr_id,encounter_id,obs_group_id,encounter_datetime,encounter_location_name,visit_id,encounter_creator,provider)
 SELECT
 DISTINCT
@@ -55,7 +56,7 @@ e.visit_id,
 encounter_creator(e.encounter_id) encounter_creator,
 provider(e.encounter_id) provider
 FROM temp_encounter e INNER JOIN temp_obs o ON e.encounter_id=o.encounter_id
-AND concept_id=concept_from_mapping('PIH','10742');
+AND concept_id=@c_pih_10742;
 
 -- Sets site as the Visit Location ancestor of the encounter location (fallback for rows with no visit).
 UPDATE all_mh_medications t

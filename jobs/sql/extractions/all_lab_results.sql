@@ -241,8 +241,18 @@ SET t.units = cu.units;
 UPDATE temp_labresults t
 set reason_not_performed = concept_name(reason_not_performed_concept_id, @locale);
 
+-- each encounter's latest entered result date obs (highest obs_id), so the UPDATE matches one row (P10)
+drop temporary table if exists temp_lab_result_date;
+create temporary table temp_lab_result_date (encounter_id int, obs_id int, index (encounter_id))
+select o.encounter_id, max(o.obs_id) as obs_id
+from obs o
+inner join temp_lab_encounter e on e.encounter_id = o.encounter_id
+where o.voided = 0 and o.concept_id = @result_date
+group by o.encounter_id;
+
 update temp_labresults t
-inner join obs o on o.encounter_id = t.encounter_id and o.voided = 0 and o.concept_id = @result_date
+inner join temp_lab_result_date l on l.encounter_id = t.encounter_id
+inner join obs o on o.obs_id = l.obs_id
 set results_date = o.value_datetime,
 	results_entry_date = o.date_created;
 
@@ -255,6 +265,23 @@ inner join visit v on v.visit_id = t.visit_id
 inner join locations ls on ls.location_id = v.location_id
 set t.visit_location = ls.location_name,
     t.site = ls.location_name;
+
+-- index_asc/index_desc: each patient's results numbered by specimen collection date, then obs_id (P11 form)
+drop temporary table if exists temp_labresults_order;
+create temporary table temp_labresults_order (index (patient_id, specimen_collection_date, obs_id))
+select patient_id, specimen_collection_date, obs_id from temp_labresults;
+
+update temp_labresults t set t.index_asc =
+    (select count(*) from temp_labresults_order c
+     where c.patient_id = t.patient_id
+       and (c.specimen_collection_date < t.specimen_collection_date
+            or (c.specimen_collection_date = t.specimen_collection_date and c.obs_id < t.obs_id))) + 1;
+
+update temp_labresults t set t.index_desc =
+    (select count(*) from temp_labresults_order c
+     where c.patient_id = t.patient_id
+       and (c.specimen_collection_date > t.specimen_collection_date
+            or (c.specimen_collection_date = t.specimen_collection_date and c.obs_id > t.obs_id))) + 1;
 
 -- select final output
 SELECT

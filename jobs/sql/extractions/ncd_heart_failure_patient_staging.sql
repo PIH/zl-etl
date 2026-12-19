@@ -3,6 +3,8 @@ SET @congestive_heart_failure_exacerbation = CONCEPT_FROM_MAPPING('PIH', 9444);
 SET @left_heart_failure = CONCEPT_FROM_MAPPING('PIH', 12645);
 SET @heart_failure = CONCEPT_FROM_MAPPING('PIH', 3468);
 SET @rheumatic_heart_disease = CONCEPT_FROM_MAPPING('PIH', 221);
+SET @c_pih_3064 = CONCEPT_FROM_MAPPING('PIH', 3064); -- diagnosis
+SET @c_pih_10529 = CONCEPT_FROM_MAPPING('PIH', 10529); -- NCD type on the NCD forms
 SET @ncd_initial_consult = (SELECT encounter_type_id FROM encounter_type e WHERE e.name="NCD Initial Consult" AND retired = 0);
 SET @ncd_followup_consult = (SELECT encounter_type_id FROM encounter_type e WHERE e.name="NCD Followup Consult" AND retired = 0);
 SET @ncd_program = (SELECT program_id FROM program p WHERE p.name = "NCD");
@@ -28,7 +30,7 @@ encounter_id,
 obs_datetime,
 value_coded 
 FROM obs o 
-WHERE -- concept_id = concept_from_mapping('PIH','DIAGNOSIS') AND 
+WHERE concept_id IN (@c_pih_3064, @c_pih_10529) AND 
 value_coded IN (
 @isolated_right_heart_failure, 
 @congestive_heart_failure_exacerbation, 
@@ -185,11 +187,20 @@ UPDATE temp_ncd_heart_failure t
 SET t.ncd_enrolled = 0 WHERE t.ncd_enrolled IS NULL;
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
+-- The health center values are copied first, so the location join only compares health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_ncd_hf_health_center;
+create temporary table temp_ncd_hf_health_center (person_id int primary key, value varchar(255))
+select pa.person_id, pa.value
+from (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
+    where voided = 0
+    and person_attribute_type_id = @healthCenterAttr
+    group by person_id) lpa -- the latest attribute (P10)
+inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id;
+
 update temp_ncd_heart_failure t
-inner join person_attribute pa on pa.person_id = t.patient_id
-    and pa.voided = 0
-    and pa.person_attribute_type_id = @healthCenterAttr
-inner join location l on l.location_id = pa.value
+inner join temp_ncd_hf_health_center h on h.person_id = t.patient_id
+inner join location l on l.location_id = h.value
 set t.health_center = l.name,
     t.site = l.name;
 

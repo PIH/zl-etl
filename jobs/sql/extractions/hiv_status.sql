@@ -39,7 +39,8 @@ INSERT INTO temp_status (patient_id, hiv_program_id, location_id, start_date)
 SELECT patient_id, patient_program_id, location_id, date_enrolled
 FROM patient_program
 WHERE program_id = @hiv_program
-AND voided = 0;
+AND voided = 0
+ORDER BY patient_program_id;
 
 -- load all status changes into temp table
 INSERT INTO temp_status (patient_id, hiv_program_id, status_concept_id, location_id, start_date)
@@ -47,7 +48,8 @@ SELECT pp.patient_id, ps.patient_program_id, pws.concept_id, pp.location_id, ps.
 FROM patient_state ps
 INNER JOIN patient_program pp ON pp.patient_program_id = ps.patient_program_id AND pp.program_id = @hiv_program
 INNER JOIN program_workflow_state pws ON pws.program_workflow_state_id = ps.state
-WHERE ps.voided = 0;
+WHERE ps.voided = 0
+ORDER BY ps.patient_program_id, ps.patient_state_id;
 
 -- load all outcomes into temp table
 INSERT INTO temp_status (patient_id, hiv_program_id, status_concept_id, location_id, start_date, end_date, outcome)
@@ -55,7 +57,8 @@ SELECT patient_id, patient_program_id, outcome_concept_id, location_id, date_com
 FROM patient_program
 WHERE program_id = @hiv_program
 AND date_completed IS NOT NULL
-AND voided = 0;
+AND voided = 0
+ORDER BY patient_program_id;
 
 -- ---------------------------------------------------------------
 -- NOTE: the index_* columns are populated downstream, so they are left
@@ -176,4 +179,4 @@ FROM temp_status t
 LEFT JOIN temp_status_patients p   ON p.patient_id  = t.patient_id
 LEFT JOIN temp_status_locations l  ON l.location_id = t.location_id
 LEFT JOIN temp_status_concepts c   ON c.concept_id  = t.status_concept_id
-ORDER BY t.patient_id;
+ORDER BY t.patient_id, t.status_id;

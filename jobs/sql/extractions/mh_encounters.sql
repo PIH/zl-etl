@@ -179,6 +179,7 @@ update temp_mh_patient t
 inner join person_address a on a.person_address_id =
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
+	and a2.voided = 0
 	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
 set 	t.department = a.state_province,
 	t.commune = a.city_village,
@@ -459,7 +460,7 @@ UPDATE temp_mh_encounters
 SET affect =
   CASE
     WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_14155, @locale) = @normal THEN 1
-    WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_13089,  @locale) = @abnormal THEN 0
+    WHEN obs_value_coded_list_from_temp_using_concept_id(encounter_id, @cid_14155, @locale) = @abnormal THEN 0
   END;
 
 UPDATE temp_mh_encounters
@@ -482,6 +483,7 @@ SET @cid_12421 = concept_from_mapping('PIH','12421');
 SET @cid_12429 = concept_from_mapping('PIH','12429');
 SET @cid_10646 = concept_from_mapping('PIH','10646');
 SET @cid_12426 = concept_from_mapping('PIH','12426');
+SET @cid_1065  = concept_from_mapping('PIH','1065');
 
 UPDATE temp_mh_encounters
 SET past_suicidal_ideation =
@@ -597,7 +599,6 @@ SET medication_comments =
 
 -- Plan Section --------------------------------------------
 SET @cid_5272  = concept_from_mapping('PIH','5272');
-SET @cid_1065  = concept_from_mapping('PIH','1065');
 SET @cid_968   = concept_from_mapping('PIH','968');
 SET @cid_5596  = concept_from_mapping('PIH','5596');
 SET @cid_10649 = concept_from_mapping('PIH','10649');

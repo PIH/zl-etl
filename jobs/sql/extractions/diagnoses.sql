@@ -97,17 +97,28 @@ where o.voided = 0;
 create index temp_obs_concept_id on temp_obs(concept_id);
 create index temp_obs_ogi on temp_obs(obs_group_id);
 create index temp_obs_ci1 on temp_obs(obs_group_id, concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+-- latest entered obs (highest obs_id) per diagnosis group and concept
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest;
+create temporary table temp_obs_latest
+select obs_group_id, concept_id, max(obs_id) as obs_id from temp_obs where obs_group_id is not null group by obs_group_id, concept_id;
+create index temp_obs_latest_ci on temp_obs_latest(obs_group_id, concept_id);
 
  -- details for coded diagnoses
 update temp_diagnoses t set t.diagnosis_entered = concept_name(diagnosis_concept,'en');
 update temp_diagnoses t set t.diagnosis_coded_fr = concept_name(diagnosis_concept,'fr');
 
+set @c_pih_7537 = concept_from_mapping('PIH','7537');
 update temp_diagnoses t
-inner join temp_obs o on o.obs_group_id = t.obs_group_id and o.concept_id = concept_from_mapping( 'PIH','7537')
+inner join temp_obs_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_7537
+inner join temp_obs o on o.obs_id = l.obs_id
 set t.dx_order = concept_name(o.value_coded, @locale);
 
+set @c_pih_1379 = concept_from_mapping('PIH','1379');
 update temp_diagnoses t
-inner join temp_obs o on o.obs_group_id = t.obs_group_id and o.concept_id = concept_from_mapping( 'PIH','1379')
+inner join temp_obs_latest l on l.obs_group_id = t.obs_group_id and l.concept_id = @c_pih_1379
+inner join temp_obs o on o.obs_id = l.obs_id
 set t.certainty = concept_name(o.value_coded, @locale);
 
 -- diagnosis concept-level info
@@ -170,6 +181,7 @@ insert into temp_diagnoses (
 patient_id,
 encounter_id,
 obs_id,
+obs_group_id,
 obs_datetime,
 date_created,
 diagnosis_entered,
@@ -179,6 +191,7 @@ select
 o.person_id,
 o.encounter_id,
 o.obs_id,
+o.obs_group_id,
 o.obs_datetime,
 o.date_created,
 o.value_text,
@@ -189,6 +202,17 @@ AND o.voided = 0
 AND ((date(o.obs_datetime) >=@startDate) or @startDate is null)
 AND ((date(o.obs_datetime) <=@endDate)  or @endDate is null)
 ;
+
+-- dx order and certainty of non-coded diagnoses from their diagnosis group, as for coded ones (latest entered)
+update temp_diagnoses t
+set t.dx_order = (select concept_name(o.value_coded, @locale) from obs o
+	where o.obs_group_id = t.obs_group_id and o.concept_id = @c_pih_7537 and o.voided = 0
+	order by o.obs_id desc limit 1),
+	t.certainty = (select concept_name(o.value_coded, @locale) from obs o
+	where o.obs_group_id = t.obs_group_id and o.concept_id = @c_pih_1379 and o.voided = 0
+	order by o.obs_id desc limit 1)
+where t.coded = 0
+and t.obs_group_id is not null; -- MySQL 5.6 would read every ungrouped obs for each NULL
 
 -- patient level info
 DROP TEMPORARY TABLE IF EXISTS temp_dx_patient;
@@ -224,12 +248,13 @@ update temp_dx_patient set gender = gender(patient_id);
 update temp_dx_patient t
 inner join person p on p.person_id  = t.patient_id
 set t.birthdate = p.birthdate,
-	t.birthdate_estimated = t.birthdate_estimated;
+	t.birthdate_estimated = p.birthdate_estimated;
 
 update temp_dx_patient t
 inner join person_address a on a.person_address_id =
 	(select a2.person_address_id from person_address a2
 	where a2.person_id = t.patient_id
+	and a2.voided = 0
 	order by preferred desc, date_created desc, a2.person_address_id desc limit 1)
 set 	t.department = a.state_province,
 	t.commune = a.city_village,

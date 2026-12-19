@@ -48,15 +48,17 @@ copd bit
 
 DROP TEMPORARY TABLE IF EXISTS patient_list;
 CREATE TEMPORARY TABLE patient_list AS
-SELECT DISTINCT  p.patient_id, pi2.identifier emr_id
-FROM patient p INNER JOIN patient_identifier pi2 ON p.patient_id =pi2.patient_id
-GROUP BY p.patient_id ;
+SELECT p.patient_id, zlemr(p.patient_id) emr_id
+FROM patient p
+WHERE p.voided = 0
+AND EXISTS (SELECT 1 FROM encounter e WHERE e.patient_id = p.patient_id AND e.encounter_type = @encounter_type_id AND e.voided = 0);
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters;
 CREATE TEMPORARY TABLE  patient_echo_encounters AS 
 SELECT patient_id, encounter_id , encounter_datetime , encounter_type 
 FROM encounter e 
 WHERE encounter_type = @encounter_type_id
+AND voided = 0
 ORDER BY patient_id , encounter_datetime DESC;
 
 DROP TEMPORARY TABLE IF EXISTS patient_echo_encounters2;
@@ -80,14 +82,11 @@ INSERT INTO echo_summary_table (patient_id, emrid, age, sex, department, commune
 SELECT p.patient_id,emr_id ,
              age_at_enc(patient_id,latestEnc(patient_id , @encounter_type_name,null)), 
              gender(patient_id),
-             pa.state_province,
-             pa.city_village,
-             pa.address1,pa.address3,
+             person_address_state_province(p.patient_id),
+             person_address_city_village(p.patient_id),
+             person_address_one(p.patient_id),person_address_three(p.patient_id),
              CASE WHEN answerEverExists(p.patient_id,'PIH','3064','PIH','3468',null)=1 THEN TRUE ELSE FALSE END AS heart_failure
 FROM patient_list p
-INNER JOIN (SELECT person_id, state_province, city_village, address1, address3 
-						FROM person_address
-						GROUP BY person_id) pa ON p.patient_id=pa.person_id 
 WHERE latestEnc(patient_id , @encounter_type_name,null) IS NOT NULL;
 
 -- ############ Most recent encounter 1,2, and total encounters ##############################
@@ -306,6 +305,7 @@ AND patient_id=t.patient_id);
 -- ############### dm1, dm2 #################################################################
 set @type_1_diabetes = concept_from_mapping ('PIH','6691');
 set @diagnosis = concept_from_mapping ('PIH','3064');
+set @ncd_type = concept_from_mapping('PIH','10529'); -- NCD type on the NCD forms
 set @diabetes_set = concept_from_mapping ('PIH','11501');
 set @type_2_diabetes = concept_from_mapping ('PIH','6692');
 set @type_2_diabetes_oral_hypoglycemic = concept_from_mapping ('PIH','12228');
@@ -369,6 +369,7 @@ SET t.hypertension =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -395,6 +396,7 @@ SET t.asthma =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -414,6 +416,7 @@ SET t.sickle_cell =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
@@ -431,6 +434,7 @@ SET t.copd =(
 			from obs o
 			where  o.voided = 0
 			AND o.person_id =t.patient_id
+			AND o.concept_id in (@diagnosis, @ncd_type)
 			GROUP BY person_id
 );
 
