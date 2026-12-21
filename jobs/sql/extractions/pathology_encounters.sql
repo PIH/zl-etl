@@ -71,6 +71,7 @@ post_result_diagnosis		VARCHAR(255)
 insert into temp_pathology (order_id,encounter_id, order_number, patient_id, prepath_dx)
 select o.order_id , o.encounter_id, o.order_number, patient_id, concept_name(order_reason,@locale)  from orders o
 where o.order_type_id = @pathologyTestOrder
+AND o.voided = 0
 AND ((date(o.date_activated) >= @startDate) or  @startDate is null)
 AND ((date(o.date_activated) <= @endDate) or @endDate is null)
 ;
@@ -204,40 +205,49 @@ limit 1);
 
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_processed_obs_id
-inner join users u on o.creator  = u.user_id 
-inner join person_name pn on pn.person_id = u.person_id 
-set process_user_entered = concat(given_name, ' ', family_name);
+set process_user_entered = person_name_of_user(o.creator);
 
 update temp_pathology t
 set specimen_accession_number = obs_value_text_from_temp(t.encounter_id, 'PIH','10840'); 
 
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.concept_id = concept_from_mapping ('PIH','7818')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and concept_id = @specimen_sent_id
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston = 
 	CASE o.value_coded
-		WHEN concept_from_mapping('PIH','YES') then 1
-		WHEN concept_from_mapping('PIH','NO') then 0
+		WHEN @c_pih_yes then 1
+		WHEN @c_pih_no then 0
 	END  ;
 
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.obs_group_id is null -- the "sent to Boston" data is not in a construct, like "sent to PAP" data is 
-	and o.concept_id = concept_from_mapping ('PIH','14239')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and obs_group_id is null -- the "sent to Boston" data is not in a construct, like "sent to PAP" data is 
+	and concept_id = @specimen_sent_date_id
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.specimen_to_boston_date = o.value_datetime  ;
 
 update temp_pathology t
 set specimen_to_pop_obs_groupid = obs_id_from_temp(t.encounter_id, 'PIH','14315',0);
 
+set @c_pih_7817 = concept_from_mapping('PIH','7817');
+set @c_pih_yes = concept_from_mapping('PIH','YES');
+set @c_pih_no = concept_from_mapping('PIH','NO');
 update temp_pathology t
-inner join temp_obs o on o.obs_group_id = t.specimen_to_pop_obs_groupid
-	and o.concept_id = concept_from_mapping('PIH','7817')
+inner join (select obs_group_id, max(obs_id) obs_id from temp_obs
+	where concept_id = @c_pih_7817
+	group by obs_group_id) l on l.obs_group_id = t.specimen_to_pop_obs_groupid -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set specimen_to_pap =
 	CASE o.value_coded
-		WHEN concept_from_mapping('PIH','YES') then 1
-		WHEN concept_from_mapping('PIH','NO') then 0
+		WHEN @c_pih_yes then 1
+		WHEN @c_pih_no then 0
 	END
 ;
 
@@ -272,17 +282,17 @@ set t.latest_results_obs_id =
 
 update temp_pathology t
 inner join temp_obs o on o.obs_id = t.latest_results_obs_id
-inner join users u on o.creator  = u.user_id 
-inner join person_name pn on pn.person_id = u.person_id 
-set result_user_entered = concat(given_name, ' ', family_name);
+set result_user_entered = person_name_of_user(o.creator);
 
 update temp_pathology t
 set results_date = obs_value_datetime_from_temp(t.encounter_id, 'PIH','10783');
 
 update temp_pathology t
-inner join temp_obs o on o.encounter_id = t.encounter_id
-	and o.voided = 0
-	and o.concept_id = concept_from_mapping ('PIH','7907')
+inner join (select encounter_id, max(obs_id) obs_id from temp_obs
+	where voided = 0
+	and concept_id = @results_note_id
+	group by encounter_id) l on l.encounter_id = t.encounter_id -- latest entered (P10)
+inner join obs o on o.obs_id = l.obs_id
 set t.results_note = o.value_text ;
 
 update temp_pathology t

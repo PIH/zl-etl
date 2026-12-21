@@ -55,10 +55,9 @@ where o.concept_id = @coded_dx_concept
   and (@startDateTime is null or o.obs_datetime >= @startDateTime)
   and (@endDateExcl   is null or o.obs_datetime <  @endDateExcl);
 
--- non-coded diagnoses (obs_group_id intentionally left NULL, as in the original,
--- so these rows get no dx_order / certainty)
-insert into temp_dx_obs (obs_id, patient_id, encounter_id, obs_datetime, date_created, diagnosis_entered, coded)
-select o.obs_id, o.person_id, o.encounter_id, o.obs_datetime, o.date_created, o.value_text, 0
+-- non-coded diagnoses, with their diagnosis group so they get dx_order / certainty too
+insert into temp_dx_obs (obs_id, patient_id, encounter_id, obs_group_id, obs_datetime, date_created, diagnosis_entered, coded)
+select o.obs_id, o.person_id, o.encounter_id, o.obs_group_id, o.obs_datetime, o.date_created, o.value_text, 0
 from obs o
 where o.concept_id = @noncoded_dx_concept
   and o.voided = 0
@@ -69,8 +68,7 @@ where o.concept_id = @noncoded_dx_concept
 -- 2. Lookup tables, each keyed by a primary key
 -- ---------------------------------------------------------------
 
--- dx order + certainty, one row per obs group (coded dxs only)
--- replaces the temp_obs table, whose OR join couldn't use an index
+-- dx order + certainty, one row per obs group: each from the latest entered obs (highest obs_id)
 DROP TEMPORARY TABLE IF EXISTS temp_dx_group;
 CREATE TEMPORARY TABLE temp_dx_group
 (
@@ -79,14 +77,17 @@ CREATE TEMPORARY TABLE temp_dx_group
  certainty    varchar(255)
 );
 insert into temp_dx_group (obs_group_id, dx_order, certainty)
-select o.obs_group_id,
-       max(case when o.concept_id = @dx_order  then concept_name(o.value_coded, @locale) end),
-       max(case when o.concept_id = @certainty then concept_name(o.value_coded, @locale) end)
-from (select distinct obs_group_id from temp_dx_obs where obs_group_id is not null) g
-inner join obs o on o.obs_group_id = g.obs_group_id
-where o.concept_id in (@dx_order, @certainty)
-  and o.voided = 0
-group by o.obs_group_id;
+select l.obs_group_id,
+       max(case when l.concept_id = @dx_order  then concept_name(o.value_coded, @locale) end),
+       max(case when l.concept_id = @certainty then concept_name(o.value_coded, @locale) end)
+from (select o.obs_group_id, o.concept_id, max(o.obs_id) as obs_id
+      from (select distinct obs_group_id from temp_dx_obs where obs_group_id is not null) g
+      inner join obs o on o.obs_group_id = g.obs_group_id
+      where o.concept_id in (@dx_order, @certainty)
+        and o.voided = 0
+      group by o.obs_group_id, o.concept_id) l
+inner join obs o on o.obs_id = l.obs_id
+group by l.obs_group_id;
 
 -- first diagnosis: earliest date per (patient, concept) across the patient's
 -- WHOLE history of coded dxs (not just the @startDate-@endDate window).
@@ -188,6 +189,7 @@ left join person pe on pe.person_id = p.patient_id
 left join person_address a on a.person_address_id =
       (select a2.person_address_id from person_address a2
        where a2.person_id = p.patient_id
+         and a2.voided = 0
        order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1);
 
 -- user names and encounter type names (small tables; function runs once per user / type)

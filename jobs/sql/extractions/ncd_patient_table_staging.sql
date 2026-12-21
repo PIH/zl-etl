@@ -51,8 +51,10 @@ SELECT patient_id  FROM (
 				from encounter e 
 				WHERE
 				encounter_type in (@ncd_init_enc,@ncd_follow_enc)
+				AND e.voided = 0
 				GROUP BY patient_id) tmp ON tmp.patient_id=e2.patient_id AND tmp.encounter_datetime=e2.encounter_datetime
 				WHERE e2.encounter_type in (@ncd_init_enc,@ncd_follow_enc) 
+				AND e2.voided = 0
 	GROUP BY  e2.patient_id
 ) x
 ;
@@ -119,11 +121,21 @@ SET tt.deceased = dead,
 	tt.date_of_death = CAST(st.death_date AS date);
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
+-- Latest entered attribute (highest person_attribute_id), if there is more than one.
+-- The health center values are copied first, so the location join only compares health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_ncd_health_center;
+create temporary table temp_ncd_health_center (person_id int primary key, value varchar(255))
+select pa.person_id, pa.value
+from (select person_id, max(person_attribute_id) as person_attribute_id from person_attribute
+    where voided = 0
+    and person_attribute_type_id = @healthCenterAttr
+    group by person_id) lpa -- the latest attribute (P10)
+inner join person_attribute pa on pa.person_attribute_id = lpa.person_attribute_id;
+
 update ncd_patient_table tt
-inner join person_attribute pa on pa.person_id = tt.patient_id
-    and pa.voided = 0
-    and pa.person_attribute_type_id = @healthCenterAttr
-inner join location l on l.location_id = pa.value
+inner join temp_ncd_health_center h on h.person_id = tt.patient_id
+inner join location l on l.location_id = h.value
 set tt.health_center = l.name,
     tt.site = l.name;
 
@@ -137,6 +149,8 @@ SET tt.ncd_status = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
+	AND ps.voided = 0
+	AND pp.voided = 0
 	ORDER BY ps.start_date DESC , concept_name(pws.concept_id , 'en')   ASC, ps.patient_state_id DESC
 	LIMIT 1
 )
@@ -150,6 +164,8 @@ SET tt.ncd_status_date = (
 	inner join program_workflow_state pws on pws.program_workflow_state_id = ps.state 
 	WHERE  pp.program_id =@ncd_program_id
 	AND pp.patient_id = tt.patient_id 
+	AND ps.voided = 0
+	AND pp.voided = 0
 	ORDER BY ps.start_date  DESC, ps.patient_state_id DESC
 	LIMIT 1
 ) 
@@ -160,6 +176,7 @@ CREATE TEMPORARY TABLE ncd_encounters AS
 SELECT encounter_id FROM encounter e WHERE patient_id  IN (
 SELECT DISTINCT patient_id FROM ncd_patient_table npt)
 AND  encounter_type IN (@ncd_init_enc,@ncd_follow_enc)
+AND e.voided = 0
 ;
 -- -------------- NCD Flags ----------------------------------------------
 
@@ -214,15 +231,20 @@ tt.other_ncd=st.Other
 ;
 
 -- ----------------------------------------------------- Diabetes TYPE  ----------------------------------------------------------------------------------------------------
+set @c_pih_6692 = concept_from_mapping('PIH','6692');
+set @c_pih_12228 = concept_from_mapping('PIH','12228');
+set @c_pih_11943 = concept_from_mapping('PIH','11943');
+set @c_pih_12227 = concept_from_mapping('PIH','12227');
+set @c_pih_12251 = concept_from_mapping('PIH','12251');
 UPDATE ncd_patient_table tt 
 SET  tt.dm_type =( 
 		SELECT 
 		CASE WHEN value_coded =concept_from_mapping ('PIH','6691') THEN 'Type-1'
-				WHEN value_coded IN (concept_from_mapping ('PIH','6692'),
-													concept_from_mapping('PIH','12228'),
-													concept_from_mapping('PIH','11943'),
-													concept_from_mapping('PIH','12227'),
-													concept_from_mapping('PIH','12251')
+				WHEN value_coded IN (@c_pih_6692,
+													@c_pih_12228,
+													@c_pih_11943,
+													@c_pih_12227,
+													@c_pih_12251
 													) THEN  'Type-2'
 				WHEN value_coded =concept_from_mapping('PIH','7138') THEN 'hyperglycemia without diabetes'
 				WHEN value_coded =concept_from_mapping('PIH','6693') THEN 'Gestational diabetes'
@@ -275,15 +297,27 @@ order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
 
 -- ------------------------------------- heart failure imoerdable ------------------------------------------------------------------------------------
- UPDATE ncd_patient_table tt 
-SET  tt.heart_failure_improbable =( 
- SELECT CASE WHEN NOT obs_value_coded_list(tt.patient_id, 'PIH','11926',@locale) IS NULL THEN TRUE ELSE FALSE END AS heart_failure_improbable);
+-- true if any of the patient's NCD encounters records PIH 11926
+set @c_pih_11926 = concept_from_mapping('PIH','11926');
+UPDATE ncd_patient_table tt 
+SET  tt.heart_failure_improbable = FALSE;
+
+UPDATE ncd_patient_table tt
+INNER JOIN (SELECT DISTINCT o.person_id FROM obs o
+	INNER JOIN ncd_encounters ne ON ne.encounter_id = o.encounter_id
+	WHERE o.voided = 0 AND o.concept_id = @c_pih_11926) hfi ON hfi.person_id = tt.patient_id
+SET  tt.heart_failure_improbable = TRUE;
 
 UPDATE ncd_patient_table tt 
 SET  tt.heart_failure_improbable=FALSE 
 WHERE tt.heart_failure=FALSE;
  
  -- ---------------------------------------------- Cardiomyopathy ------------------------------------------------------------------------------------------------
+set @c_pih_7940 = concept_from_mapping('PIH','7940');
+set @c_pih_3129 = concept_from_mapping('PIH','3129');
+set @c_pih_4002 = concept_from_mapping('PIH','4002');
+set @c_pih_3130 = concept_from_mapping('PIH','3130');
+set @c_pih_5016 = concept_from_mapping('PIH','5016');
  UPDATE ncd_patient_table tt 
 SET  tt.cardiomyopathy =( 
 		select -- obs_id,value_coded ,value_text,concept_id,
@@ -300,8 +334,8 @@ SET  tt.cardiomyopathy =(
 		            AND o2.person_id = tt.patient_id 
 		            and o2.concept_id = concept_from_mapping('PIH','3064') 
 		            AND value_coded IN (
-		            concept_from_mapping('PIH','7940'), concept_from_mapping('PIH','3129') , concept_from_mapping('PIH','4002') , concept_from_mapping('PIH','3130') ,
-		            concept_from_mapping('PIH','5016') 
+		            @c_pih_7940, @c_pih_3129 , @c_pih_4002 , @c_pih_3130 ,
+		            @c_pih_5016 
 		            )
 		            ORDER BY person_id,encounter_id DESC, o2.obs_id DESC
 		            LIMIT 1 

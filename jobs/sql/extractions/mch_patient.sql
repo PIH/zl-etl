@@ -31,7 +31,13 @@ FROM encounter e WHERE e.voided = 0 AND e.encounter_type IN (@mch_encounter, @de
 CREATE INDEX tode_pid ON temp_od_encounters(patient_id);
 CREATE INDEX tode_leid ON temp_od_encounters(last_encounter_id);
 
-UPDATE temp_od_encounters t JOIN encounter e ON t.patient_id = e.patient_id AND last_encounter_date = e.encounter_datetime AND e.encounter_type IN (@mch_encounter, @delivery) AND e.voided = 0
+-- of several encounters at the latest time, the highest encounter_id (P10)
+UPDATE temp_od_encounters t JOIN (
+    SELECT patient_id, encounter_datetime, MAX(encounter_id) AS encounter_id
+    FROM encounter
+    WHERE voided = 0 AND encounter_type IN (@mch_encounter, @delivery)
+    GROUP BY patient_id, encounter_datetime
+) e ON t.patient_id = e.patient_id AND last_encounter_date = e.encounter_datetime
     SET t.last_encounter_id = e.encounter_id;
 
 DROP TEMPORARY TABLE IF EXISTS temp_obs;
@@ -42,6 +48,13 @@ inner join temp_od_encounters t on t.last_encounter_id = o.encounter_id
 where o.voided = 0;
 
 create index temp_obs_ci1 on temp_obs(encounter_id,concept_id);
+create index temp_obs_oi on temp_obs(obs_id);
+
+-- each question's latest entered obs in the encounter (highest obs_id), so an UPDATE below matches one row (P10)
+drop temporary table if exists temp_obs_latest;
+create temporary table temp_obs_latest (encounter_id int, concept_id int, obs_id int, index (encounter_id, concept_id))
+select encounter_id, concept_id, max(obs_id) as obs_id from temp_obs
+group by encounter_id, concept_id;
 
 UPDATE temp_od_encounters t JOIN encounter e ON t.last_encounter_id = e.encounter_id AND e.voided = 0
     SET t.latest_enrollment_location  = LOCATION_NAME(e.location_id);
@@ -49,12 +62,16 @@ UPDATE temp_od_encounters t JOIN encounter e ON t.last_encounter_id = e.encounte
 UPDATE temp_od_encounters t
 SET t.encounter_type_name = ENCOUNTER_TYPE_NAME(last_encounter_id);
 
-UPDATE temp_od_encounters te JOIN temp_obs o ON te.last_encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of HUM visit')
-    AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT') AND o.voided = 0
+set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
+set @c_pih_anc_visit = concept_from_mapping('PIH','ANC VISIT');
+UPDATE temp_od_encounters te JOIN temp_obs o ON te.last_encounter_id = o.encounter_id AND concept_id = @c_pih_type_of_hum_visit
+    AND value_coded = @c_pih_anc_visit AND o.voided = 0
     SET antenatal_visit = 1; -- yes
 
 -- estimated_delivery_date
-UPDATE temp_od_encounters te JOIN temp_obs o ON te.last_encounter_id = o.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'ESTIMATED DATE OF CONFINEMENT') AND o.voided = 0
+set @c_pih_estimated_date_of_confinement = concept_from_mapping('PIH','ESTIMATED DATE OF CONFINEMENT');
+UPDATE temp_od_encounters te JOIN temp_obs_latest l ON te.last_encounter_id = l.encounter_id AND l.concept_id = @c_pih_estimated_date_of_confinement
+    JOIN temp_obs o ON o.obs_id = l.obs_id AND o.voided = 0
     SET estimated_delivery_date = DATE(value_datetime);
 
 -- this doesnot put into acount if the last visit date was more than
@@ -72,7 +89,13 @@ JOIN (
 ) agg ON agg.patient_id = t.patient_id
 SET t.first_encounter_date = agg.min_dt;
 
-UPDATE temp_od_encounters t JOIN encounter e ON t.patient_id = e.patient_id AND first_encounter_date = e.encounter_datetime AND e.encounter_type IN (@mch_encounter, @delivery) AND e.voided = 0
+-- of several encounters at the first time, the lowest encounter_id (P10)
+UPDATE temp_od_encounters t JOIN (
+    SELECT patient_id, encounter_datetime, MIN(encounter_id) AS encounter_id
+    FROM encounter
+    WHERE voided = 0 AND encounter_type IN (@mch_encounter, @delivery)
+    GROUP BY patient_id, encounter_datetime
+) e ON t.patient_id = e.patient_id AND first_encounter_date = e.encounter_datetime
     SET t.first_encounter_id = e.encounter_id;
 
 UPDATE temp_od_encounters t SET initial_enrollment_location = (SELECT LOCATION_NAME(location_id) FROM encounter e WHERE t.first_encounter_id = e.encounter_id AND e.voided = 0);
@@ -110,6 +133,11 @@ AND         pp.date_completed IS NULL
 AND         pp.patient_id NOT IN (SELECT patient_id FROM temp_od_encounters)
 AND         pp.voided = 0
 AND         p.voided = 0
+-- one row per patient, from the latest open enrollment
+AND         pp.patient_program_id = (SELECT pp2.patient_program_id FROM patient_program pp2
+                                     WHERE pp2.patient_id = pp.patient_id AND pp2.program_id = @mch_patient_program_id
+                                     AND pp2.date_completed IS NULL AND pp2.voided = 0
+                                     ORDER BY pp2.date_enrolled DESC, pp2.patient_program_id DESC LIMIT 1)
 ;
 
 UPDATE temp_mch_prg  SET mch_emr_id = ZLEMR(patient_id);
@@ -193,12 +221,17 @@ where e.voided = 0
 and e.encounter_type = @regEncId;
 
 set @civilStatus =   CONCEPT_FROM_MAPPING('PIH', 'CIVIL STATUS');  
+-- each patient's latest entered civil status obs (highest obs_id), one row per patient (P10)
 drop temporary table if exists temp_cs_obs;
 create temporary table temp_cs_obs 
 select o.person_id, concept_name(o.value_coded, @locale) "marital_status"
 from obs o 
-inner join temp_reg_encounters t on o.encounter_id =  t.encounter_id
-where o.concept_id  = @civilStatus;
+inner join (select o2.person_id, max(o2.obs_id) as obs_id
+            from obs o2
+            inner join temp_reg_encounters t on o2.encounter_id =  t.encounter_id
+            where o2.concept_id  = @civilStatus
+            and o2.voided = 0
+            group by o2.person_id) l on l.obs_id = o.obs_id;
 
 create index tco_p on temp_cs_obs(person_id);
 
@@ -207,8 +240,10 @@ INNER JOIN temp_cs_obs o ON o.person_id = tm.patient_id
     SET tm.marital_status = o.marital_status;
    
 # locality
-UPDATE temp_mch_patient tm JOIN person_address o ON person_id = patient_id
-    SET locality = address1;
+-- the latest entered address (highest person_address_id) (P10)
+UPDATE temp_mch_patient tm JOIN (SELECT person_id, MAX(person_address_id) AS person_address_id FROM person_address WHERE voided = 0 GROUP BY person_id) l ON l.person_id = tm.patient_id
+    JOIN person_address o ON o.person_address_id = l.person_address_id
+    SET locality = o.address1;
 
 ## age category
 UPDATE temp_mch_patient tm SET age_cat_1 =  CASE WHEN tm.age < 10 THEN "Group 1"
@@ -228,11 +263,22 @@ UPDATE temp_mch_patient tm SET age_cat_1 =  CASE WHEN tm.age < 10 THEN "Group 1"
 UPDATE temp_mch_patient tm SET tm.dossier_id = dosId(tm.patient_id);
 
 -- Sets health_center (and site for backwards compatibility) from the patient's registered Health Center person attribute (stored as a location reference).
+-- the latest entered Health Center attribute (highest person_attribute_id) (P10)
+-- The health center values are copied first, so the location join only compares health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_mch_health_center;
+create temporary table temp_mch_health_center (person_id int primary key, value varchar(255))
+select pa.person_id, pa.value
+from (select person_id, max(person_attribute_id) as person_attribute_id
+      from person_attribute
+      where voided = 0
+      and person_attribute_type_id = @healthCenterAttr
+      group by person_id) la
+inner join person_attribute pa on pa.person_attribute_id = la.person_attribute_id;
+
 update temp_mch_patient t
-inner join person_attribute pa on pa.person_id = t.patient_id
-    and pa.voided = 0
-    and pa.person_attribute_type_id = @healthCenterAttr
-inner join location l on l.location_id = pa.value
+inner join temp_mch_health_center h on h.person_id = t.patient_id
+inner join location l on l.location_id = h.value
 set t.health_center = l.name,
     t.site = l.name;
 

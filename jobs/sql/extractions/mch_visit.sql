@@ -146,10 +146,23 @@ WHERE o.voided = 0;
 
 CREATE INDEX temp_obs_concept_id ON temp_obs(concept_id);
 CREATE INDEX temp_obs_ei ON temp_obs(encounter_id);
+CREATE INDEX temp_obs_oi ON temp_obs(obs_id);
+
+-- latest entered obs (highest obs_id) per encounter and question, and per encounter, question and answer,
+-- so the UPDATEs below match one obs (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest;
+CREATE TEMPORARY TABLE temp_obs_latest (encounter_id INT, concept_id INT, obs_id INT, INDEX (encounter_id, concept_id))
+SELECT encounter_id, concept_id, MAX(obs_id) AS obs_id FROM temp_obs GROUP BY encounter_id, concept_id;
+
+DROP TEMPORARY TABLE IF EXISTS temp_obs_latest_answer;
+CREATE TEMPORARY TABLE temp_obs_latest_answer (encounter_id INT, concept_id INT, value_coded INT, obs_id INT, INDEX (encounter_id, concept_id, value_coded))
+SELECT encounter_id, concept_id, value_coded, MAX(obs_id) AS obs_id FROM temp_obs WHERE value_coded IS NOT NULL GROUP BY encounter_id, concept_id, value_coded;
 
 UPDATE temp_obgyn_visit t 
 SET mch_program_id = patient_program_id_from_encounter(patient_id, @mch_program, encounter_id);
                       
+-- the findings (CIEL 1628) of non-voided CIEL 1633 groups (each group holds 1628 = the finding and 1729 = Yes)
+set @c_ciel_1628 = concept_from_mapping('CIEL','1628');
 UPDATE temp_obgyn_visit t 
 SET 
     previous_history = (SELECT 
@@ -160,18 +173,21 @@ SET
         WHERE
            --  o.voided = 0
                 t.encounter_id = o.encounter_id
-                AND o.value_coded <> 1
+                AND o.concept_id = @c_ciel_1628
                 AND obs_group_id IN (SELECT 
                     obs_id
                 FROM
                     obs
                 WHERE
+                    voided = 0 AND
                     concept_id = CONCEPT_FROM_MAPPING('CIEL', '1633')));
 
-UPDATE temp_obgyn_visit t JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('PIH','Type of HUM visit')
+set @c_pih_type_of_hum_visit = concept_from_mapping('PIH','Type of HUM visit');
+UPDATE temp_obgyn_visit t JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_type_of_hum_visit JOIN temp_obs o ON o.obs_id = l.obs_id
 SET consultation_type = CONCEPT_NAME(value_coded, 'en');
 
-UPDATE temp_obgyn_visit t JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.voided = 0 AND o.concept_id = CONCEPT_FROM_MAPPING('PIH','REASON FOR VISIT')
+set @c_pih_reason_for_visit = concept_from_mapping('PIH','REASON FOR VISIT');
+UPDATE temp_obgyn_visit t JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_pih_reason_for_visit JOIN temp_obs o ON o.obs_id = l.obs_id
 SET consultation_type_fp = CONCEPT_NAME(value_coded, 'en');
 
 UPDATE temp_obgyn_visit t 
@@ -193,21 +209,25 @@ CREATE INDEX temp_obgyn_pregnacy_encounter_id ON temp_obgyn_pregnacy (encounter_
 INSERT INTO temp_obgyn_pregnacy(encounter_id, patient_id)
 SELECT encounter_id, patient_id FROM temp_obgyn_visit;
 
+set @c_pih_8879 = concept_from_mapping('PIH','8879');
+set @c_pih_anc_visit = concept_from_mapping('PIH','ANC VISIT');
 UPDATE temp_obgyn_pregnacy te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', '8879')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'ANC VISIT')
+        AND concept_id = @c_pih_8879
+        AND value_coded = @c_pih_anc_visit
         AND o.voided = 0 
 SET 
     antenatal_visit = 'Yes';-- yes
     
 
+set @c_pih_estimated_date_of_confinement = concept_from_mapping('PIH','ESTIMATED DATE OF CONFINEMENT');
 UPDATE temp_obgyn_pregnacy te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'ESTIMATED DATE OF CONFINEMENT')
-        AND o.voided = 0 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_estimated_date_of_confinement
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     estimated_delivery_date = DATE(value_datetime);
 
@@ -217,44 +237,54 @@ UPDATE temp_obgyn_visit tv
 SET 
     pregnant = IF(antenatal_visit IS NULL, NULL, 1);
 
+set @c_pih_method_of_family_planning = concept_from_mapping('PIH','METHOD OF FAMILY PLANNING');
+set @c_ciel_136163 = concept_from_mapping('CIEL','136163');
 UPDATE temp_obgyn_visit te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING')
-        AND value_coded = CONCEPT_FROM_MAPPING('CIEL', '136163')
+        AND concept_id = @c_pih_method_of_family_planning
+        AND value_coded = @c_ciel_136163
         AND o.voided = 0 
 SET 
     breastfeeding = 'Yes';-- yes
 
+set @c_pih_date_of_last_menstrual_period = concept_from_mapping('PIH','DATE OF LAST MENSTRUAL PERIOD');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'DATE OF LAST MENSTRUAL PERIOD') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_date_of_last_menstrual_period
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     pregnant_lmp = DATE(o.value_datetime);
 
+set @c_pih_estimated_date_of_confinement = concept_from_mapping('PIH','ESTIMATED DATE OF CONFINEMENT');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'ESTIMATED DATE OF CONFINEMENT') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_estimated_date_of_confinement
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     pregnant_edd = DATE(o.value_datetime);
 
+set @c_pih_return_visit_date = concept_from_mapping('PIH','RETURN VISIT DATE');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'RETURN VISIT DATE') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_return_visit_date
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     next_visit_date = DATE(o.value_datetime);
 
+set @c_pih_triage_color_classification = concept_from_mapping('PIH','Triage color classification');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Triage color classification') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_triage_color_classification
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     triage_level = CONCEPT_NAME(o.value_coded, 'en');
 
@@ -266,53 +296,63 @@ SET
             'Type of referring service',
             'en');
 */           
+set @c_pih_type_of_referring_service = concept_from_mapping('PIH','Type of referring service');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
 	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
-	WHERE o.concept_id = CONCEPT_FROM_MAPPING('PIH','Type of referring service')
+	WHERE o.concept_id = @c_pih_type_of_referring_service
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
 SET t.referral_type = i.ret;
            
+set @c_pih_type_of_referring_service = concept_from_mapping('PIH','Type of referring service');
+set @c_pih_other = concept_from_mapping('PIH','OTHER');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Type of referring service')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'OTHER') 
+    temp_obs_latest_answer l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_type_of_referring_service
+        AND l.value_coded = @c_pih_other
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     referral_type_other = o.comments;
 
 SET @referred_from_facility_id = concept_from_mapping('CIEL','160535');
 UPDATE temp_obgyn_visit t
-    INNER JOIN temp_obs o ON o.encounter_id = t.encounter_id
-    AND o.voided = 0
-    AND o.concept_id = @referred_from_facility_id
+    INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id
+    AND l.concept_id = @referred_from_facility_id
+    INNER JOIN temp_obs o ON o.obs_id = l.obs_id
     SET t.referred_from_facility = LOCATION_NAME(o.value_text);
 
+set @c_pih_method_of_family_planning = concept_from_mapping('PIH','METHOD OF FAMILY PLANNING');
+set @c_ciel_1873 = concept_from_mapping('CIEL','1873');
 UPDATE temp_obgyn_visit te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING')
-        AND value_coded = CONCEPT_FROM_MAPPING('CIEL', '1873')
+        AND concept_id = @c_pih_method_of_family_planning
+        AND value_coded = @c_ciel_1873
         AND o.voided = 0 
 SET 
     implant_inserted = 1;-- yes
 
+set @c_pih_method_of_family_planning = concept_from_mapping('PIH','METHOD OF FAMILY PLANNING');
+set @c_pih_intrauterine_device = concept_from_mapping('PIH','INTRAUTERINE DEVICE');
 UPDATE temp_obgyn_visit te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'INTRAUTERINE DEVICE')
+        AND concept_id = @c_pih_method_of_family_planning
+        AND value_coded = @c_pih_intrauterine_device
         AND o.voided = 0 
 SET 
     IUD_inserted = 1;-- yes
 
+set @c_pih_method_of_family_planning = concept_from_mapping('PIH','METHOD OF FAMILY PLANNING');
+set @c_pih_tubal_ligation = concept_from_mapping('PIH','TUBAL LIGATION');
 UPDATE temp_obgyn_visit te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'TUBAL LIGATION')
+        AND concept_id = @c_pih_method_of_family_planning
+        AND value_coded = @c_pih_tubal_ligation
         AND o.voided = 0 
 SET 
     tubal_ligation_completed = 1; -- yes
@@ -368,162 +408,209 @@ WHERE o.concept_id = c.concept_id
   AND o.voided = 0
 ON DUPLICATE KEY UPDATE vaccine_date = o.value_datetime;
 
+-- latest entered vaccination group (highest obs_group_id) per encounter, vaccine and dose, so the UPDATEs
+-- below match one row (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_vaccinations_latest;
+CREATE TEMPORARY TABLE temp_vaccinations_latest (encounter_id INT, vaccine CHAR(38), dose_number INT, obs_group_id INT, INDEX (encounter_id, vaccine, dose_number))
+SELECT encounter_id, vaccine, dose_number, MAX(obs_group_id) AS obs_group_id FROM temp_vaccinations
+WHERE encounter_id IS NOT NULL
+GROUP BY encounter_id, vaccine, dose_number;
+
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_vaccinations o ON te.encounter_id = o.encounter_id
-        AND o.vaccine = '3cd4e004-26fe-102b-80cb-0017a47871b2' 
+    (SELECT encounter_id, MAX(obs_group_id) AS obs_group_id FROM temp_vaccinations_latest
+     WHERE vaccine = '3cd4e004-26fe-102b-80cb-0017a47871b2' GROUP BY encounter_id) l ON te.encounter_id = l.encounter_id
+        JOIN
+    temp_vaccinations o ON o.obs_group_id = l.obs_group_id
 SET 
     te.bcg_1 = o.vaccine_date;
 
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 0 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 0
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_0 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 1 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 1
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 2 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 2
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_2 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 3 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 3
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_3 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 11 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 11
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_booster_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 12 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3cd42c36-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 12
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.polio_booster_2 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 1 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 1
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.pentavalent_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 2 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 2
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.pentavalent_2 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 3 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 3
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.pentavalent_3 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 1 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 1
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.rotavirus_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 2 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 2
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.rotavirus_2 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '162586AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-        AND v.dose_number = 1 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '162586AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        AND l.dose_number = 1
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.mmr_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 0 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 0
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_0 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 1 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 1
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 2 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 2
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_2 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 3 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 3
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_3 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 11 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 11
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_booster_1 = v.vaccine_date;
 
 UPDATE temp_obgyn_visit e
         JOIN
-    temp_vaccinations v ON e.encounter_id = v.encounter_id
-        AND v.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
-        AND v.dose_number = 12 
+    temp_vaccinations_latest l ON e.encounter_id = l.encounter_id
+        AND l.vaccine = '3ccc6b7c-26fe-102b-80cb-0017a47871b2'
+        AND l.dose_number = 12
+        JOIN
+    temp_vaccinations v ON v.obs_group_id = l.obs_group_id
 SET 
     e.tetanus_booster_2 = v.vaccine_date;
 
+set @c_pih_13229 = concept_from_mapping('PIH','13229');
 UPDATE temp_obgyn_visit e
         JOIN
     temp_obs o ON e.encounter_id = o.encounter_id
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '13229')
+        AND o.concept_id = @c_pih_13229
         AND o.voided = 0 
 SET 
     gyno_exam = 1;
@@ -544,33 +631,40 @@ UPDATE temp_obgyn_visit e
 SET 
     wh_exam = 1;
 
+set @c_pih_11319 = concept_from_mapping('PIH','11319');
+set @c_pih_1267 = concept_from_mapping('PIH','1267');
 UPDATE temp_obgyn_visit te
         JOIN temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', '11319')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', '1267')
+        AND concept_id = @c_pih_11319
+        AND value_coded = @c_pih_1267
         AND o.voided = 0 
 SET 
     pap_test_performed = 1;
    
+set @c_pih_9759 = concept_from_mapping('PIH','9759');
 UPDATE temp_obgyn_visit te
-        JOIN temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', '9759')
-        AND o.voided = 0 
+        JOIN temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_9759
+        JOIN temp_obs o ON o.obs_id = l.obs_id
 SET via = CONCEPT_NAME(o.value_coded, @locale);
    
+set @c_ciel_165429 = concept_from_mapping('CIEL','165429');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165429') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_ciel_165429
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     cervical_cancer_screening_date = DATE(o.value_datetime);
 
+set @c_ciel_163560 = concept_from_mapping('CIEL','163560');
+set @c_ciel_151185 = concept_from_mapping('CIEL','151185');
 UPDATE temp_obgyn_visit te
         JOIN
     temp_obs o ON te.encounter_id = o.encounter_id
-        AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '163560')
-        AND value_coded = CONCEPT_FROM_MAPPING('CIEL', '151185')
+        AND concept_id = @c_ciel_163560
+        AND value_coded = @c_ciel_151185
         AND o.voided = 0 
 SET 
     cervical_cancer_screening_result = 1;
@@ -587,122 +681,76 @@ SET
                 AND t.encounter_id = o.encounter_id
                 AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '160079'));
 
+set @c_ciel_160079 = concept_from_mapping('CIEL','160079');
+set @c_pih_other = concept_from_mapping('PIH','OTHER');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '160079')
-        AND value_coded = CONCEPT_FROM_MAPPING('PIH', 'OTHER') 
+    temp_obs_latest_answer l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_ciel_160079
+        AND l.value_coded = @c_pih_other
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     risk_factors_other = o.comments;
 
+set @c_ciel_164181 = concept_from_mapping('CIEL','164181');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '164181') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_ciel_164181
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     visit_type = CONCEPT_NAME(value_coded, 'en');
 
 UPDATE temp_obgyn_visit te 
 SET 
     age_at_visit = AGE_AT_ENC(te.patient_id, te.encounter_id);
-/*
-### indexes
--- index ascending
-DROP TEMPORARY TABLE IF EXISTS temp_mch_visit_index_asc;
-CREATE TEMPORARY TABLE temp_mch_visit_index_asc
-(
-		SELECT
-			patient_id,
-			encounter_id,
-			visit_date,
-			index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            encounter_id,
-            patient_id,
-            visit_date,
-            @u:= patient_id
-      FROM temp_obgyn_visit,
-            (SELECT @r:= 1) AS r,
-            (SELECT @u:= 0) AS u
-      ORDER BY patient_id, visit_date ASC, encounter_id ASC
-        ) index_ascending );
 
--- index descending
-DROP TEMPORARY TABLE IF EXISTS temp_mch_visit_index_desc;
-CREATE TEMPORARY TABLE temp_mch_visit_index_desc
-(
-	    SELECT
-	        patient_id,
-	        encounter_id,
-	        visit_date,
-	        index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            encounter_id,
-            patient_id,
-            visit_date,
-            @u:= patient_id
-        FROM temp_obgyn_visit,
-                (SELECT @r:= 1) AS r,
-                (SELECT @u:= 0) AS u
-        ORDER BY patient_id, visit_date DESC, encounter_id DESC
-        ) index_descending );
-
-CREATE INDEX mch_visit_index_asc ON temp_mch_visit_index_asc(patient_id, index_asc, encounter_id);
-CREATE INDEX mch_visit_index_desc ON temp_mch_visit_index_desc(patient_id, index_desc, encounter_id);
-
-UPDATE temp_obgyn_visit o
-        JOIN
-    temp_mch_visit_index_asc top ON o.encounter_id = top.encounter_id 
-SET 
-    o.index_asc = top.index_asc;
-
-UPDATE temp_obgyn_visit o
-        JOIN
-    temp_mch_visit_index_desc top ON o.encounter_id = top.encounter_id 
-SET 
-    o.index_desc = top.index_desc;
-*/
-
+set @c_pih_hiv_test_done = concept_from_mapping('PIH','HIV test done');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'HIV test done') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_hiv_test_done
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     hiv_test_admin = value_coded;
 
 -- UPDATE temp_obgyn_visit SET hiv_test_date = obs_value_datetime(encounter_id, 'CIEL', '164400');
+set @c_ciel_164400 = concept_from_mapping('CIEL','164400');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '164400')
+INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_ciel_164400
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.hiv_test_date = o.value_datetime
 ;
 
 
 -- UPDATE temp_obgyn_visit SET hiv_test_result = obs_value_coded_list(encounter_id, 'CIEL', '159427', 'en');
+set @c_ciel_159427 = concept_from_mapping('CIEL','159427');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
 	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
-	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '159427')
+	WHERE o.concept_id = @c_ciel_159427
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
 SET t.hiv_test_result = i.ret;
 
 -- UPDATE temp_obgyn_visit SET received_post_test_counseling = obs_value_coded_list(encounter_id, 'CIEL', '159382', 'en');
+set @c_ciel_159382 = concept_from_mapping('CIEL','159382');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
 	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
-	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '159382')
+	WHERE o.concept_id = @c_ciel_159382
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
 SET t.received_post_test_counseling = i.ret;
 
 -- UPDATE temp_obgyn_visit SET post_test_counseling_date = obs_value_datetime(encounter_id, 'PIH', '11525');
+set @c_ciel_11525 = concept_from_mapping('CIEL','11525');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '11525')
+INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_ciel_11525
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.post_test_counseling_date = o.value_datetime
 ;
 
@@ -737,7 +785,7 @@ SELECT
                     WHERE
                         concept_id = @visit_diagnosis_concept_id
 AND voided = 0
-                    AND encounter_id IN (SELECT encounter_id temp_obgyn_visit);
+                    AND encounter_id IN (SELECT encounter_id FROM temp_obgyn_visit);
 
 -- return only mch primary diagnosis
 DROP TEMPORARY TABLE IF EXISTS temp_primary_diagnosis_obs_group_id;
@@ -864,131 +912,166 @@ UPDATE temp_obgyn_visit t JOIN temp_secondary_diagnosis tp ON tp.encounter_id = 
 SET t.secondary_diagnosis = tp.secondary_diagnosis;
 
 -- non coded diagnosis    
+set @c_pih_diagnosis_or_problem_non_coded = concept_from_mapping('PIH','Diagnosis or problem, non-coded');
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Diagnosis or problem, non-coded') 
+    temp_obs_latest l ON te.encounter_id = l.encounter_id
+        AND l.concept_id = @c_pih_diagnosis_or_problem_non_coded
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     diagnosis_non_coded = value_text;
 
 -- UPDATE temp_obgyn_visit te 
 -- SET 
 --    procedures = OBS_VALUE_CODED_LIST(te.encounter_id, 'CIEL', '1651', 'en');
+set @c_ciel_1651 = concept_from_mapping('CIEL','1651');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
 	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
-	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '1651')
+	WHERE o.concept_id = @c_ciel_1651
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
 SET t.procedures = i.ret;
 
 -- UPDATE temp_obgyn_visit te 
 -- SET 
 --    procedures_other = OBS_VALUE_TEXT(te.encounter_id, 'CIEL', '165264');
+set @c_ciel_165264 = concept_from_mapping('CIEL','165264');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165264')
+INNER JOIN temp_obs_latest l ON l.encounter_id = t.encounter_id AND l.concept_id = @c_ciel_165264
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.procedures_other = o.value_text
 ;   
 
 -- UPDATE temp_obgyn_visit te 
 -- SET 
 --     family_planning_use = OBS_VALUE_CODED_LIST(te.encounter_id, 'CIEL', '965', 'en');
+set @c_ciel_965 = concept_from_mapping('CIEL','965');
 UPDATE temp_obgyn_visit t 
 INNER JOIN 
 	(SELECT o.encounter_id, GROUP_CONCAT(DISTINCT  CONCEPT_NAME(o.value_coded,'en') ORDER BY CONCEPT_NAME(o.value_coded,'en') SEPARATOR ' | ') AS ret
 	FROM temp_obs o
-	WHERE o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '965')
+	WHERE o.concept_id = @c_ciel_965
 	GROUP BY o.encounter_id) i ON i.encounter_id = t.encounter_id
 SET t.family_planning_use = i.ret;
     
+set @c_pih_family_planning_construct = concept_from_mapping('PIH','Family planning construct');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', 'Family planning construct')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_family_planning_construct
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.family_planning_group = o.obs_id;
 
 
+-- latest entered method (highest obs_id) in the construct
+DROP TEMPORARY TABLE IF EXISTS temp_fp_method_latest;
+CREATE TEMPORARY TABLE temp_fp_method_latest (encounter_id INT, obs_group_id INT, obs_id INT, INDEX (obs_group_id))
+SELECT encounter_id, obs_group_id, MAX(obs_id) AS obs_id FROM temp_obs
+WHERE concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING') AND obs_group_id IS NOT NULL
+GROUP BY encounter_id, obs_group_id;
+
 UPDATE temp_obgyn_visit te
         JOIN
-    temp_obs o ON te.encounter_id = o.encounter_id
-        AND o.voided = 0
-        AND concept_id = CONCEPT_FROM_MAPPING('PIH', 'METHOD OF FAMILY PLANNING')
-        AND o.obs_group_id = te.family_planning_group
+    temp_fp_method_latest l ON te.encounter_id = l.encounter_id
+        AND l.obs_group_id = te.family_planning_group
+        JOIN
+    temp_obs o ON o.obs_id = l.obs_id
 SET 
     family_planning_method = CONCEPT_NAME(o.value_coded, 'en');
  
+set @c_pih_14321 = concept_from_mapping('PIH','14321');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '14321')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_14321
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.family_planning_patient_type = CONCEPT_NAME(o.value_coded,'en');
 
+set @c_ciel_165309 = concept_from_mapping('CIEL','165309');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '165309')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_ciel_165309
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.fp_counseling_received = CONCEPT_NAME(o.value_coded,'en');
 
+set @c_pih_13006 = concept_from_mapping('PIH','13006');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '13006')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_13006
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.condoms_provided = CONCEPT_NAME(o.value_coded,'en');
 
+set @c_pih_20151 = concept_from_mapping('PIH','20151');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '20151')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_20151
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.number_of_condoms = o.value_numeric;
 
+set @c_pih_11348 = concept_from_mapping('PIH','11348');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '11348')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_11348
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.location_of_delivery = CONCEPT_NAME(o.value_coded,'en');
 
+set @c_ciel_5599 = concept_from_mapping('CIEL','5599');
 UPDATE temp_obgyn_visit t
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('CIEL', '5599')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_ciel_5599
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.delivery_datetime = o.value_datetime;
 
+set @c_pih_11466 = concept_from_mapping('PIH','11466');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '11466')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_11466
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.fp_start_date = o.value_datetime;
 
+set @c_pih_11465 = concept_from_mapping('PIH','11465');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '11465')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_11465
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.fp_end_date = o.value_datetime;
 
+set @c_pih_3203 = concept_from_mapping('PIH','3203');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '3203')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_3203
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.implant_date = o.value_datetime;
 
 ## Suspected STD
 # Chlamydia
 UPDATE temp_obgyn_visit t SET chlamydia = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '120733'));
+= CONCEPT_FROM_MAPPING('CIEL', '120733') LIMIT 1);
 
 # Gonorrhea
 UPDATE temp_obgyn_visit t SET gonorrhea = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117767'));
+= CONCEPT_FROM_MAPPING('CIEL', '117767') LIMIT 1);
 
 # Genital herpes
 UPDATE temp_obgyn_visit t SET genital_herpes = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117829'));
+= CONCEPT_FROM_MAPPING('CIEL', '117829') LIMIT 1);
 
 # Hepatitis B
 UPDATE temp_obgyn_visit t SET hep_b = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '111759'));
+= CONCEPT_FROM_MAPPING('CIEL', '111759') LIMIT 1);
 
 # Human papillomavirus
 UPDATE temp_obgyn_visit t SET hpv = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '1213'));
+= CONCEPT_FROM_MAPPING('CIEL', '1213') LIMIT 1);
 
 # Trichomoniasis
 UPDATE temp_obgyn_visit t SET trichomoniasis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '117146'));
+= CONCEPT_FROM_MAPPING('CIEL', '117146') LIMIT 1);
 
 # Bacterial vaginosis
 UPDATE temp_obgyn_visit t SET bacterial_vaginosis = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('PIH', '14365') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '148002'));
+= CONCEPT_FROM_MAPPING('CIEL', '148002') LIMIT 1);
 
 # STI treatment
 UPDATE temp_obgyn_visit t SET sti_treatment = (SELECT 1 FROM obs o WHERE t.encounter_id = o.encounter_id AND o.voided = 0 AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '160742') AND value_coded
-= CONCEPT_FROM_MAPPING('CIEL', '167125'));
+= CONCEPT_FROM_MAPPING('CIEL', '167125') LIMIT 1);
 
 # Syphilis treatment status
 set @completed = concept_from_mapping('PIH','1267');
+set @c_pih_13024 = concept_from_mapping('PIH','13024');
 UPDATE temp_obgyn_visit t 
-INNER JOIN temp_obs o ON o.encounter_id =  t.encounter_id AND o.concept_id = CONCEPT_FROM_MAPPING('PIH', '13024')
+INNER JOIN temp_obs_latest l ON l.encounter_id =  t.encounter_id AND l.concept_id = @c_pih_13024
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.syphilis_treatment_status = if(o.value_coded = @completed,'Stopped' ,CONCEPT_NAME(o.value_coded,'en'));
 
 # other STIs

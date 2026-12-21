@@ -287,6 +287,7 @@ left join visit v                   on v.visit_id      = e.visit_id
 left join locations vl              on vl.location_id  = v.location_id
 left join temp_drug_ids dr          on dr.drug_id      = md.drug_id
 where md.status = @complete_status
+  and md.voided = 0
 order by md.medication_dispense_id;
 
 -- ---------------------------------------------------------------

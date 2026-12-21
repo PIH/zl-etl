@@ -70,16 +70,16 @@ where o.voided = 0;
 -- Follow Up ----- 
 
 UPDATE temp_hiv_encs
-SET return_to_care_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '13161', null);
+SET return_to_care_follow_up=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20105', 'PIH', '13161');
 
 UPDATE temp_hiv_encs
-SET undetected_vl_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '11547', null);
+SET undetected_vl_follow_up=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20105', 'PIH', '11547');
 
 UPDATE temp_hiv_encs
-SET inadherence_to_treatment_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '12416', null);
+SET inadherence_to_treatment_follow_up=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20105', 'PIH', '12416');
 
 UPDATE temp_hiv_encs
-SET other_follow_up=answerEverExists_from_temp(patient_id, 'PIH', '20105', 'PIH', '5622', null);
+SET other_follow_up=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20105', 'PIH', '5622');
 
 UPDATE temp_hiv_encs
 SET other_follow_up_text=obs_comments_from_temp(encounter_id, 'PIH', '20105', 'PIH', '5622');
@@ -88,25 +88,25 @@ SET other_follow_up_text=obs_comments_from_temp(encounter_id, 'PIH', '20105', 'P
 -- Monitoring ----- 
 
 UPDATE temp_hiv_encs
-SET home_visit_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '13181',null);
+SET home_visit_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '13181');
 
 UPDATE temp_hiv_encs
-SET support_group_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2442',null);
+SET support_group_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '2442');
 
 UPDATE temp_hiv_encs
-SET food_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '1847',null);
+SET food_support_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '1847');
 
 UPDATE temp_hiv_encs
-SET financial_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '1398',null);
+SET financial_support_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '1398');
 
 UPDATE temp_hiv_encs
-SET income_generator_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '13218',null);
+SET income_generator_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '13218');
 
 UPDATE temp_hiv_encs
-SET school_support_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2863',null);
+SET school_support_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '2863');
 
 UPDATE temp_hiv_encs
-SET other_monitoring=answerEverExists_from_temp(patient_id, 'PIH', '20103', 'PIH', '2923',null);
+SET other_monitoring=answer_exists_in_encounter_temp(encounter_id, 'PIH', '20103', 'PIH', '2923');
 
 UPDATE temp_hiv_encs
 SET other_monitoring_text=obs_value_text_from_temp(encounter_id, 'PIH', '2923');

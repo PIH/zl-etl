@@ -26,6 +26,9 @@ CREATE TEMPORARY TABLE temp_covid_encounters
 );
 
 -- insert into temp_covid_encounters
+set @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+set @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
+set @et_covid_discharge = ENCOUNTER_TYPE('COVID-19 Discharge');
 INSERT INTO temp_covid_encounters
 (
 	encounter_id,
@@ -48,7 +51,7 @@ FROM
 	encounter
 WHERE
 	voided = 0
-	AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'), ENCOUNTER_TYPE('COVID-19 Discharge'));
+	AND encounter_type IN (@et_covid_admission, @et_covid_progress, @et_covid_discharge);
 
 UPDATE temp_covid_encounters tc LEFT JOIN encounter_type et ON tc.encounter_type_id = et.encounter_type_id
 SET encounter_type = et.name;
@@ -107,6 +110,7 @@ CREATE TEMPORARY TABLE temp_covid_diagnosis
 -- Concepts in variables, not function calls in an IN list: MySQL 8.4 can then look the rows up by concept.
 SET @diagnosis = CONCEPT_FROM_MAPPING('PIH', 'DIAGNOSIS');
 SET @diagnosis_non_coded = CONCEPT_FROM_MAPPING('PIH', 'Diagnosis or problem, non-coded');
+SET @c_pih_visit_diagnoses = CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses');
 INSERT INTO temp_covid_diagnosis
 (
   person_id,
@@ -138,7 +142,7 @@ FROM
     obs
 WHERE
     voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 ### Diagnosis confirmation
@@ -185,7 +189,7 @@ FROM
   obs
 WHERE
   voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 # Diagnosis_order
@@ -233,7 +237,7 @@ FROM
   obs
 WHERE
   voided = 0
-AND CONCEPT_FROM_MAPPING('PIH', 'Visit Diagnoses')) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
+AND concept_id = @c_pih_visit_diagnoses) AND encounter_id IN (SELECT encounter_id FROM temp_covid_encounters)
 ORDER BY person_id;
 
 ##### FINAL QUERY EXECUTION

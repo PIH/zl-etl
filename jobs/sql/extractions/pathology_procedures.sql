@@ -31,12 +31,23 @@ AND ((date(o.date_activated) >= @startDate) or  @startDate is null)
 AND ((date(o.date_activated) <= @endDate) or @endDate is null)
 ;
 
+-- one row per procedure obs: its own order if the obs is linked to one of the encounter's pathology orders,
+-- otherwise the encounter's latest (highest order_id) pathology order
+DROP TEMPORARY TABLE IF EXISTS temp_procedure_latest_order;
+create temporary table temp_procedure_latest_order (encounter_id int primary key, order_id int, order_number varchar(50));
+insert into temp_procedure_latest_order (encounter_id, order_id)
+select encounter_id, max(order_id) from temp_procedure_encounters group by encounter_id;
+update temp_procedure_latest_order l
+inner join orders o on o.order_id = l.order_id
+set l.order_number = o.order_number;
+
 insert into temp_procedure (patient_id, encounter_id, order_id, order_number, coded_procedure, noncoded_procedure)
-select o.person_id , o.encounter_id , tpe.order_id, tpe.order_number,
+select o.person_id , o.encounter_id , coalesce(own.order_id, tpe.order_id), coalesce(own.order_number, tpe.order_number),
 if(o.concept_id = @codedProcedure, concept_name(o.value_coded, @locale),null), 
 if(o.concept_id = @nonCodedProcedure, o.value_text,null) 
 from obs o
-inner join temp_procedure_encounters tpe on tpe.encounter_id = o.encounter_id 
+inner join temp_procedure_latest_order tpe on tpe.encounter_id = o.encounter_id 
+left outer join temp_procedure_encounters own on own.order_id = o.order_id and own.encounter_id = o.encounter_id
 where o.concept_id in (@codedProcedure,  @nonCodedProcedure)
 and o.voided = 0;
 

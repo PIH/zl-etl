@@ -32,6 +32,8 @@ CREATE TEMPORARY TABLE temp_covid_lab_encounters
     value_coded		    INT,
     obs_id				INT
 );
+set @et_covid_admission = ENCOUNTER_TYPE('COVID-19 Admission');
+set @et_covid_progress = ENCOUNTER_TYPE('COVID-19 Progress');
 INSERT INTO temp_covid_lab_encounters
 (
     encounter_id,
@@ -54,7 +56,7 @@ FROM
     encounter
 WHERE
     voided = 0
-  AND encounter_type IN (ENCOUNTER_TYPE('COVID-19 Admission'), ENCOUNTER_TYPE('COVID-19 Progress'));
+  AND encounter_type IN (@et_covid_admission, @et_covid_progress);
 
 -- encounters from lab results app
 CREATE TEMPORARY TABLE temp_covid_lab_results_app_encounter
@@ -111,6 +113,7 @@ SELECT * FROM temp_covid_lab_encounters
 UNION ALL
 SELECT * FROM temp_covid_lab_results_app_encounter
 ;
+CREATE INDEX temp_final_covid_lab_encounters_oi ON temp_final_covid_lab_encounters(obs_id);
 
 -- Delete test patients
 DELETE FROM temp_final_covid_lab_encounters
@@ -206,6 +209,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_antibody
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -224,6 +228,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_antigen
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -242,6 +247,7 @@ CREATE TEMPORARY TABLE temp_covid_lab_pcr
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -260,6 +266,7 @@ CREATE TEMPORARY TABLE temp_covid_gene_expert
             CONCEPT_NAME(value_coded, 'en')
         FROM obs
         WHERE voided = 0
+          AND obs_id = (SELECT MAX(o2.obs_id) FROM obs o2 WHERE o2.voided = 0 AND o2.obs_group_id = obs.obs_group_id AND o2.concept_id = obs.concept_id) -- the latest entered result in the set
           AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865') AND obs_group_id IN (SELECT DISTINCT(obs_id) FROM obs) ORDER BY person_id
     );
 
@@ -348,22 +355,36 @@ UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters 
         tcl.visit_location = tfcl.visit_location,
         tcl.site = tfcl.site;
 
+-- latest entered result obs (highest obs_id) per encounter and test, so each update below matches one row
+-- (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_covid_lab_app_latest;
+CREATE TEMPORARY TABLE temp_covid_lab_app_latest (encounter_id INT, concept_id INT, obs_id INT, INDEX (encounter_id, concept_id))
+SELECT encounter_id, concept_id, MAX(obs_id) AS obs_id FROM temp_final_covid_lab_encounters WHERE obs_id IS NOT NULL GROUP BY encounter_id, concept_id;
+
 ### Antibody lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165853')
-    SET antibody_results = CONCEPT_NAME(value_coded, 'en'),
+set @c_ciel_165853 = concept_from_mapping('CIEL','165853');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165853
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET antibody_results = CONCEPT_NAME(tfc.value_coded, 'en'),
         tcl.obs_id = tfc.obs_id;
 
 ### Antigen lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165852')
-    SET antigen_results = CONCEPT_NAME(value_coded, 'en');
+set @c_ciel_165852 = concept_from_mapping('CIEL','165852');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165852
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET antigen_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### RT PCR lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165840')
-    SET pcr_results = CONCEPT_NAME(value_coded, 'en');
+set @c_ciel_165840 = concept_from_mapping('CIEL','165840');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165840
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET pcr_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### Gene expert lab results app
-UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_final_covid_lab_encounters tfc ON tcl.encounter_id = tfc.encounter_id AND concept_id = CONCEPT_FROM_MAPPING('CIEL', '165865')
-    SET genexpert_results = CONCEPT_NAME(value_coded, 'en');
+set @c_ciel_165865 = concept_from_mapping('CIEL','165865');
+UPDATE temp_covid_lab_app_result tcl INNER JOIN temp_covid_lab_app_latest l ON tcl.encounter_id = l.encounter_id AND l.concept_id = @c_ciel_165865
+    INNER JOIN temp_final_covid_lab_encounters tfc ON tfc.obs_id = l.obs_id
+    SET genexpert_results = CONCEPT_NAME(tfc.value_coded, 'en');
 
 ### Final query
 DROP TEMPORARY TABLE IF EXISTS temp_final_query;
@@ -429,7 +450,7 @@ SELECT * FROM
     genexpert_results
  FROM temp_final_query q
  UNION ALL SELECT
-    patient_id,
+    zlemr(patient_id),
     concat(@partition,'-',encounter_id),
     obs_id,
     encounter_date,

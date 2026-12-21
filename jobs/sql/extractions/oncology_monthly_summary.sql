@@ -6,7 +6,7 @@ SET @date:=CURRENT_DATE() ;
 SET @partition = '${partitionNum}';
 
 
-DROP TABLE IF EXISTS oncology_monthly_summary;
+DROP TEMPORARY TABLE IF EXISTS oncology_monthly_summary;
 CREATE TEMPORARY TABLE oncology_monthly_summary (
 patient_id int,
 patient_program_id int,
@@ -45,6 +45,7 @@ UPDATE oncology_monthly_summary src INNER JOIN (
 SELECT patient_id, max(encounter_datetime) encounter_datetime
 FROM encounter e 
 WHERE encounter_type = @intake_enc_type
+AND voided = 0
 GROUP BY patient_id ) tgt
 ON src.patient_id=tgt.patient_id
 SET src.latest_intake_date=CAST(tgt.encounter_datetime AS date);
@@ -54,32 +55,36 @@ UPDATE oncology_monthly_summary src INNER JOIN (
 SELECT patient_id, max(encounter_datetime) encounter_datetime
 FROM encounter e 
 WHERE encounter_type = @trt_enc_type
+AND voided = 0
 GROUP BY patient_id ) tgt
 ON src.patient_id=tgt.patient_id
 SET src.latest_treatment_plan_date=CAST(tgt.encounter_datetime AS date);
 
-DROP TABLE IF EXISTS ltst_prog_stats;
+DROP TEMPORARY TABLE IF EXISTS ltst_prog_stats;
 CREATE TEMPORARY TABLE ltst_prog_stats
 SELECT 
 pp.patient_id,max(pp.patient_program_id) patient_program_id
 FROM patient_program pp 
 WHERE pp.program_id = @prog_id
+AND pp.voided = 0
 GROUP BY patient_id;
 
-DROP TABLE IF EXISTS ltst_trt_enc;
+DROP TEMPORARY TABLE IF EXISTS ltst_trt_enc;
 CREATE TEMPORARY TABLE ltst_trt_enc
 SELECT 
 patient_id,max(encounter_id) encounter_id
 FROM encounter e 
 WHERE encounter_type = @trt_enc_type
+AND voided = 0
 GROUP BY patient_id;
 
-DROP TABLE IF EXISTS ltst_int_enc;
+DROP TEMPORARY TABLE IF EXISTS ltst_int_enc;
 CREATE TEMPORARY TABLE ltst_int_enc
 SELECT 
 patient_id,max(encounter_id) encounter_id
 FROM encounter e 
 WHERE encounter_type = @intake_enc_type
+AND voided = 0
 GROUP BY patient_id;
 
 -- Program Status
@@ -130,6 +135,8 @@ WHERE o.encounter_id IN (SELECT encounter_id FROM ltst_trt_enc)
 AND o.person_id  =tgt.patient_id
 AND o.concept_id = concept_from_mapping('PIH','10373')
 AND o.voided =0
+ORDER BY o.obs_id DESC
+LIMIT 1
 );
 
 -- Latest Consult Note
@@ -141,6 +148,8 @@ WHERE o.encounter_id IN (SELECT encounter_id FROM ltst_int_enc)
 AND o.person_id  =tgt.patient_id
 AND o.concept_id = concept_from_mapping('PIH','10578')
 AND o.voided =0
+ORDER BY o.obs_id DESC
+LIMIT 1
 );
 
 SELECT 

@@ -76,6 +76,7 @@ inner join orders o2 on o2.order_id = o.previous_order_id
   and o2.order_reason in (@HIV, @pmtct, @prophylaxis, @sti, @tb,@tb_prophylaxis)
   and o2.order_action in ('NEW')
   and o2.voided = 0
+where o.voided = 0
 ;
 
 -- update stop date for expirations
@@ -125,14 +126,19 @@ update temp_HIV_regimens t
 set t.duration_units = concept_name(duration_unit_id, @locale);
 
 
--- add art treatment line  
+-- add art treatment line (the latest entered obs in the encounter)
+set @c_ciel_166073 = concept_from_mapping('CIEL','166073');
 update temp_HIV_regimens t
-inner join obs o on o.voided =0 and o.encounter_id = t.encounter_id and o.concept_id = concept_from_mapping('CIEL','166073')
+inner join (select encounter_id, max(obs_id) obs_id from obs where voided =0 and concept_id = @c_ciel_166073
+  group by encounter_id) l on l.encounter_id = t.encounter_id
+inner join obs o on o.obs_id = l.obs_id
 set art_treatment_line = concept_name(o.value_coded,'en'); 
 
--- end reason for discontinues
+-- end reason for discontinues (the latest discontinue order, highest order_id)
 update temp_HIV_regimens t
-inner join orders o on o.voided = 0 and o.previous_order_id = t.order_id and o.order_action = 'DISCONTINUE'
+inner join (select previous_order_id, max(order_id) order_id from orders where voided = 0 and order_action = 'DISCONTINUE'
+  group by previous_order_id) l on l.previous_order_id = t.order_id
+inner join orders o on o.order_id = l.order_id
 set t.end_reasons = concept_name(o.order_reason,'en')
 where t.end_date is not null;
 
@@ -160,162 +166,26 @@ set drug_category =
 -- ptme or prophylaxis column
 update temp_HIV_regimens t
 set ptme_or_prophylaxis =
-  CASE WHEN drug_category in ('PMTCT','Prophylaxis') THEN '1' else '0' END;
+  CASE WHEN drug_category in ('PMTCT','HIV Prophylaxis','TB Prophylaxis') THEN '1' else '0' END;
   
 -- art start date
 update temp_HIV_regimens 
 set art_start_date = date(OrderReasonStartDate(patient_id, 'CIEL','138405'));
   
--- INH start, end dates
--- The following 3 statements update the temp table with INH start dates and completion dates.
--- the primary course, or if there is no data about which course it is, the first course is used 
-drop temporary table if exists temp_inh_orders;
-create temporary table temp_inh_orders 
-select DISTINCT t.patient_id, o.obs_id, o.value_coded, os.order_id ,os.date_activated , os.date_stopped from patient t
-inner join orders os on os.voided =0 and os.concept_id = concept_from_mapping('CIEL','78280') and os.patient_id = t.patient_id 
-inner join encounter e on e.encounter_id = os.encounter_id and e.voided = 0
-left outer join obs o on o.encounter_id  = e.encounter_id and o.voided = 0 and o.concept_id = concept_from_mapping('PIH','13786')
-;
-
--- choose the earliest INH order, not including those tagged as the secondary course
-drop temporary table if exists temp_inh_orders2;
-create temporary table temp_inh_orders2 
-select * from (
-	select * from temp_inh_orders t2
-	where t2.value_coded is null or t2.value_coded  <> concept_from_mapping('PIH','7535')
-	order by t2.date_activated , t2.date_stopped 
-) t
-group by patient_id  
-;
-
--- indexes by patient/category
--- The ascending/descending indexes are calculated ordering on start date
--- new temp tables are used to build them and then joined into the main temp table. 
-/*
-### index ascending
-drop temporary table if exists temp_HIV_regimens_index_asc;
-CREATE TEMPORARY TABLE temp_HIV_regimens_index_asc
-(
-    SELECT
-            patient_id,
-            order_id,
-            drug_category,
-            start_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id and (@v = drug_category or drug_category is null), @r + 1,1) index_asc,
-            drug_category,
-            start_date,
-            order_id,
-            patient_id,  
-            @u:= patient_id,
-            @v:= drug_category
-      FROM temp_HIV_regimens,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u,
-                    (SELECT @v:= '') AS V
-            ORDER BY patient_id, drug_category,start_date ASC, order_id ASC
-        ) index_ascending_category );
-        
-CREATE INDEX tia_order_id ON temp_HIV_regimens_index_asc (order_id);        
-update temp_HIV_regimens t
-inner join temp_HIV_regimens_index_asc thia on thia.order_id = t.order_id
-set index_ascending_category = thia.index_asc;
-### index descending
-drop temporary table if exists temp_HIV_regimens_index_desc;
-CREATE TEMPORARY TABLE temp_HIV_regimens_index_desc
-(
-    SELECT
-            patient_id,
-            order_id,
-            drug_category,
-            start_date,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id and (@v = drug_category or drug_category is null), @r + 1,1) index_desc,
-            drug_category,
-            start_date,
-            order_id,
-            patient_id,
-            @u:= patient_id,
-            @v:= drug_category
-      FROM temp_HIV_regimens,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u,
-                    (SELECT @v:= '') AS V
-            ORDER BY patient_id, drug_category,start_date DESC, order_id DESC
-        ) index_descending_category );
-        
-CREATE INDEX tid_order_id ON temp_HIV_regimens_index_desc (order_id);    
-update temp_HIV_regimens t
-inner join temp_HIV_regimens_index_desc thia on thia.order_id = t.order_id
-set index_descending_category = thia.index_desc;
-*/
--- indexes by patient
--- The ascending/descending indexes are calculated ordering on start date
--- new temp tables are us
-/*
-### index patient ascending
-drop temporary table if exists temp_patient_index_asc;
-CREATE TEMPORARY TABLE temp_patient_index_asc
-(
-    SELECT
-            patient_id,
-            order_id,
-            start_date,
-            index_asc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_asc,
-            start_date,
-            order_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_HIV_regimens,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, start_date ASC, order_id ASC
-        ) index_ascending_patient );
-CREATE INDEX tpia_order_id ON temp_patient_index_asc (order_id);   
-update temp_HIV_regimens t
-inner join temp_patient_index_asc tpia on tpia.order_id = t.order_id
-set index_ascending_patient = tpia.index_asc;
--- The ascending/descending indexes are calculated ordering on the dispense date
--- new temp tables are used to build them and then joined into the main temp table. 
-### index patient ascending
-drop temporary table if exists temp_patient_index_desc;
-CREATE TEMPORARY TABLE temp_patient_index_desc
-(
-    SELECT
-            patient_id,
-            order_id,
-            start_date,
-            index_desc
-FROM (SELECT
-            @r:= IF(@u = patient_id, @r + 1,1) index_desc,
-            start_date,
-            order_id,
-            patient_id,
-            @u:= patient_id
-      FROM temp_HIV_regimens,
-                    (SELECT @r:= 1) AS r,
-                    (SELECT @u:= 0) AS u
-            ORDER BY patient_id, start_date DESC, order_id DESC
-        ) index_descending_patient );
-CREATE INDEX tpid_order_id ON temp_patient_index_desc (order_id); 
-update temp_HIV_regimens t
-inner join temp_patient_index_desc tpid on tpid.order_id = t.order_id
-set index_descending_patient = tpid.index_desc;
-*/
 -- regimen line original
--- for the most current line (index_descending_category = 1) it uses the ART line from the first entry (index_ascending_category = 1)
+-- for the most current ART order (latest start_date, order_id) it uses the ART line from the first ART order
+-- (the index_*_category columns are only filled downstream)
 drop temporary table if exists dup_HIV_regimens;
-CREATE TEMPORARY TABLE dup_HIV_regimens SELECT * FROM temp_HIV_regimens;
+CREATE TEMPORARY TABLE dup_HIV_regimens (index (patient_id)) SELECT * FROM temp_HIV_regimens where drug_category = 'ART';
+drop temporary table if exists dup_HIV_regimens2;
+CREATE TEMPORARY TABLE dup_HIV_regimens2 (index (patient_id)) SELECT * FROM dup_HIV_regimens;
 
 update temp_HIV_regimens t
-inner join dup_HIV_regimens d on d.patient_id = t.patient_id and d.drug_category = t.drug_category 
-  and d.index_ascending_category = 1
-set t.regimen_line_original = d.art_treatment_line
-where t.index_descending_category = 1 and t.drug_category = 'ART';
+set t.regimen_line_original = (select d.art_treatment_line from dup_HIV_regimens d where d.patient_id = t.patient_id
+  order by d.start_date, d.order_id limit 1)
+where t.drug_category = 'ART'
+and t.order_id = (select d2.order_id from dup_HIV_regimens2 d2 where d2.patient_id = t.patient_id
+  order by d2.start_date desc, d2.order_id desc limit 1);
 
 -- select output
 select

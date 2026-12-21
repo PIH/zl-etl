@@ -90,6 +90,7 @@ if(TIMESTAMPDIFF(MINUTE, obs_datetime, date_created) > 30, @yes, @non)
 from obs o
 where 
 concept_id IN (@diagnosis, @diagnosis_non_coded)
+and o.voided = 0
 and obs_group_id in (select obs_id from obs o1 where voided = 0 and concept_id = concept_from_mapping('PIH','Visit Diagnoses'))
 and encounter_id in (select encounter_id from encounter e where voided = 0 and encounter_type in (@mch_encounter, @obgyn_encounter));
 
@@ -109,10 +110,12 @@ update temp_mch_diagnoses set provider = provider(encounter_id);
 
 update temp_mch_diagnoses t set t.dx_order = (select concept_name(o.value_coded, @locale) 
 from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','7537') and t.obs_group_id = o.obs_group_id
+order by o.obs_id desc limit 1
 );
 
 update temp_mch_diagnoses t set t.certainty = (select concept_name(o.value_coded, @locale) 
 from obs o where voided = 0 and o.concept_id = concept_from_mapping( 'PIH','1379') and t.obs_group_id = o.obs_group_id
+order by o.obs_id desc limit 1
 );
 
 update temp_mch_diagnoses set icd10_code = retrieveicd10(diagnosis_concept);

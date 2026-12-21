@@ -416,8 +416,14 @@ UPDATE temp_prep_visit
 SET other_prevention    = obs_value_text_from_temp(encounter_id, 'PIH', '21428');
 
 -- VMMC answers are not Yes/No concepts (CIEL:145096 = yes, CIEL:163841 = no on the form)
+-- latest entered VMMC obs (highest obs_id) per encounter, picked first (a temporary table can't be read twice in one query)
+DROP TEMPORARY TABLE IF EXISTS temp_vmmc_latest;
+CREATE TEMPORARY TABLE temp_vmmc_latest (encounter_id INT, obs_id INT, INDEX (encounter_id))
+SELECT encounter_id, MAX(obs_id) AS obs_id FROM temp_obs WHERE concept_id = @vmmc GROUP BY encounter_id;
+
 UPDATE temp_prep_visit t
-INNER JOIN temp_obs o ON o.encounter_id = t.encounter_id AND o.concept_id = @vmmc
+INNER JOIN temp_vmmc_latest l ON l.encounter_id = t.encounter_id
+INNER JOIN temp_obs o ON o.obs_id = l.obs_id
 SET t.vmmc =
 	CASE o.value_coded
 		WHEN @vmmc_yes THEN 1

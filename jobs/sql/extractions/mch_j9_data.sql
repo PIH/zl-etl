@@ -182,10 +182,13 @@ select p.patient_id,
            where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @ms_id
            order by o.obs_datetime desc, o.obs_id desc limit 1),
          @locale),
-       -- BUG kept from the original so outputs match: religion was always NULL
-       -- (its update targeted temp_j9 instead of temp_j9_patients).
-       -- To fix, replace NULL with the same expression as marital status, using @r_id.
-       NULL
+       concept_name(
+         (select o.value_coded from obs o
+           inner join encounter e on e.encounter_id = o.encounter_id
+                  and e.encounter_type = @reg_enc_id and e.voided = 0
+           where o.voided = 0 and o.person_id = p.patient_id and o.concept_id = @r_id
+           order by o.obs_datetime desc, o.obs_id desc limit 1),
+         @locale)
 from (select distinct patient_id from temp_j9) p
 left join person pe on pe.person_id = p.patient_id
 left join person_address a on a.person_address_id =
@@ -281,10 +284,21 @@ update temp_j9 t set t.highest_birth_number_obs_group =
      and o2.person_id = t.patient_id
    order by o2.obs_datetime desc, o2.obs_id desc limit 1);
 
--- prior birth delivery type (unchanged)
+-- prior birth delivery type: the group's latest entered answer (highest obs_id), one per group (P10)
+drop temporary table if exists temp_j9_delivery_type;
+create temporary table temp_j9_delivery_type
+(obs_group_id int primary key,
+ obs_id       int);
+insert into temp_j9_delivery_type
+select o.obs_group_id, max(o.obs_id)
+from temp_obs o
+where o.concept_id = @deliveryTypeId
+  and o.obs_group_id is not null
+group by o.obs_group_id;
+
 update temp_j9 t
-inner join temp_obs o on o.obs_group_id = t.highest_birth_number_obs_group
-      and o.concept_id = @deliveryTypeId
+inner join temp_j9_delivery_type d on d.obs_group_id = t.highest_birth_number_obs_group
+inner join temp_obs o on o.obs_id = d.obs_id
 set t.prior_birth_delivery_type = concept_name(o.value_coded, @locale);
 
 -- prior birth neonatal status: one grouped pass per obs group

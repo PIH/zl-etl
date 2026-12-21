@@ -107,10 +107,12 @@ left join person p on p.person_id = pt.patient_id
 left join person_name n on n.person_name_id =
       (select n2.person_name_id from person_name n2
        where n2.person_id = pt.patient_id
+         and n2.voided = 0
        order by n2.preferred desc, n2.date_created desc, n2.person_name_id desc limit 1)
 left join person_address a on a.person_address_id =
       (select a2.person_address_id from person_address a2
        where a2.person_id = pt.patient_id
+         and a2.voided = 0
        order by a2.preferred desc, a2.date_created desc, a2.person_address_id desc limit 1)
 where pt.voided = 0;
 
@@ -165,33 +167,59 @@ drop temporary table if exists temp_pt_health_center;
 create temporary table temp_pt_health_center
 (patient_id    int(11) primary key,
  health_center varchar(255));
-insert into temp_pt_health_center
-select pa.person_id, l.name
-from (select pa2.person_id, max(pa2.person_attribute_id) as person_attribute_id
-      from person_attribute pa2
-      inner join location l2 on l2.location_id = pa2.value
-      where pa2.voided = 0
-        and pa2.person_attribute_type_id = @healthCenterAttr
-      group by pa2.person_id) m
-inner join person_attribute pa on pa.person_attribute_id = m.person_attribute_id
-inner join location l on l.location_id = pa.value;
+-- The health center values are copied first, so the location joins only compare health center values
+-- (joined directly, MySQL 8 can compare location_id with other attributes' values, e.g. phone numbers, and fail).
+drop temporary table if exists temp_pt_health_center_values;
+create temporary table temp_pt_health_center_values (person_attribute_id int primary key, person_id int, value varchar(255))
+select person_attribute_id, person_id, value
+from person_attribute
+where voided = 0
+  and person_attribute_type_id = @healthCenterAttr;
 
--- registration obs, one row per registration encounter
+drop temporary table if exists temp_pt_health_center_names;
+create temporary table temp_pt_health_center_names (person_attribute_id int primary key, person_id int, name varchar(255), index (person_id))
+select v.person_attribute_id, v.person_id, l.name
+from temp_pt_health_center_values v
+inner join location l on l.location_id = v.value;
+
+drop temporary table if exists temp_pt_health_center_latest;
+create temporary table temp_pt_health_center_latest (person_id int primary key, person_attribute_id int)
+select person_id, max(person_attribute_id) as person_attribute_id
+from temp_pt_health_center_names
+group by person_id;
+
+insert into temp_pt_health_center
+select n.person_id, n.name
+from temp_pt_health_center_latest m
+inner join temp_pt_health_center_names n on n.person_attribute_id = m.person_attribute_id;
+
+-- registration obs, one row per registration encounter; civil status and occupation from the latest
+-- entered obs of each (highest obs_id)
 drop temporary table if exists temp_obs_collated;
 create temporary table temp_obs_collated
 (encounter_id               int(11) primary key,
+ civil_status_obs_id        int(11),
+ occupation_obs_id          int(11),
  civil_status               varchar(255),
  occupation                 varchar(255),
  last_modified_obs_datetime datetime);
-insert into temp_obs_collated
+insert into temp_obs_collated (encounter_id, civil_status_obs_id, occupation_obs_id, last_modified_obs_datetime)
 select o.encounter_id,
-       max(case when o.concept_id = @civilStatus then concept_name(o.value_coded, @locale) end),
-       max(case when o.concept_id = @occupation  then concept_name(o.value_coded, @locale) end),
+       max(case when o.concept_id = @civilStatus then o.obs_id end),
+       max(case when o.concept_id = @occupation  then o.obs_id end),
        max(o.date_created)
 from temp_patients t
 inner join obs o on o.encounter_id = t.registration_encounter_id
 where o.voided = 0
 group by o.encounter_id;
+
+update temp_obs_collated c
+inner join obs o on o.obs_id = c.civil_status_obs_id
+set c.civil_status = concept_name(o.value_coded, @locale);
+
+update temp_obs_collated c
+inner join obs o on o.obs_id = c.occupation_obs_id
+set c.occupation = concept_name(o.value_coded, @locale);
 
 -- ---------------------------------------------------------------
 -- 3. Fill in everything else in ONE update pass
