@@ -52,7 +52,7 @@ values
 ('zl-central','Swen Entansif Neonatal','other'),
 ('zl-central','Travay e Akouchman','maternity'),
 ('zl-central','UMI','other'),
-('saint_marc_sspe','Achiv Santral | SSPE','other'),
+('zl-central','Achiv Santral | SSPE','other'),
 ('thomonde','COVID-19 | Izolman | Thomonde','other'),
 ('thomonde','Onkoloji | Thomonde','other'),
 ('thomonde','Sal Aprè Akouchman | Thomonde','maternity'),
